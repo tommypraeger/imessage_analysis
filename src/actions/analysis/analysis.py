@@ -2,6 +2,7 @@ import datetime
 import os
 
 import pandas as pd
+from dateutil import tz
 
 from src import functions
 from src.actions.analysis.scatter import run_scatter as run_scatter_action
@@ -89,6 +90,20 @@ def main(args):
     return {"htmlTable": result_df.to_html(index=False, escape=False)}
 
 
+def apple_ns_to_local(ns: pd.Series) -> pd.Series:
+    """Apple-epoch nanoseconds -> naive datetimes in this computer's time zone.
+
+    Uses the zone's rules (dateutil tzlocal) rather than today's fixed UTC
+    offset, so daylight saving time is applied per message: a 10pm message
+    in July stays 10pm even when the analysis runs in winter.
+    """
+    return (
+        pd.to_datetime(ns + constants.TIME_OFFSET, unit="ns", utc=True)
+        .dt.tz_convert(tz.tzlocal())
+        .dt.tz_localize(None)
+    )
+
+
 def build_df(args):
     if args.csv:
         df = build_df_from_csv(args)
@@ -104,12 +119,7 @@ def build_df(args):
             raise Exception(error_msg)
 
         # Convert Apple-epoch ns to local naive datetimes
-        local_tz = datetime.datetime.now().astimezone().tzinfo
-        df["time"] = (
-            pd.to_datetime(df["time"] + constants.TIME_OFFSET, unit="ns", utc=True)
-            .dt.tz_convert(local_tz)
-            .dt.tz_localize(None)
-        )
+        df["time"] = apple_ns_to_local(df["time"])
 
         # Trim dataframe based on date constraints using datetime (local-naive) filtering
         df = filter_by_date(df, args.from_date, args.to_date, use_seconds=False)
