@@ -209,6 +209,29 @@ def decode_message_attributedbody(data):
             return event.decode("utf-8")
 
 
+# Reactions reference their parent via associated_message_guid with a part prefix:
+#   "p:<part>/<guid>" - reaction on one part of a message. Text and attachments are
+#                        separate parts (an attachment is a U+FFFC placeholder in the
+#                        text), e.g. image + caption -> p:0/ is the image, p:1/ the text.
+#   "bp:<guid>"        - reaction on a balloon (link preview, app/extension message).
+# All parts belong to one message, so matching strips the prefix.
+REACTION_PART_PREFIX_PATTERN = r"^(?:p:([^/]+)/|bp:)"
+
+
+def normalize_reaction_guid(series):
+    """Strip the part prefix ("p:N/" or "bp:") so reactions map to the parent guid."""
+    return series.astype("string").str.replace(
+        REACTION_PART_PREFIX_PATTERN, "", regex=True
+    )
+
+
+def reaction_part(series):
+    """Return the reacted-to part: "0", "1", ... for "p:N/", "balloon" for "bp:"."""
+    s = series.astype("string")
+    part = s.str.extract(REACTION_PART_PREFIX_PATTERN, expand=False).astype("string")
+    return part.mask(s.str.startswith("bp:", na=False), "balloon")
+
+
 def add_reactions_for_each_message(df):
     """
     Given a DataFrame of messages + reactions, return only the original (non-reaction)
@@ -216,12 +239,15 @@ def add_reactions_for_each_message(df):
 
     - "reaction_count": total number of reactions that message received
     - "reactions_per_user": list of (reactor_name, reaction_type) tuples for that message
+    - "reaction_count_by_part": {part: count} for reactions that named a part, where part
+      is "0", "1", ... (p:N/) or "balloon" (bp:); sums to reaction_count when all do
 
     Notes
     - Reaction rows are identified by message_type ∈ constants.REACTION_TYPES and are
       matched back to the original message via the "reaction_to" column.
-    - Some databases prefix reaction_to with "p:0/"; we normalize by stripping that
-      prefix so it matches the original message "guid" column.
+    - reaction_to carries a part prefix ("p:0/", "p:1/", ..., or "bp:"); it is stripped
+      so reactions on any part (attachment, text after it, link preview) count toward
+      the single parent message. See REACTION_PART_PREFIX_PATTERN.
     - Removed reactions (message_type starting with "removed …") are not counted here;
       only actual reaction rows in REACTION_TYPES are considered.
 
@@ -237,19 +263,24 @@ def add_reactions_for_each_message(df):
     # Select only reaction rows and normalize their reaction_to GUIDs
     message_type_series = df["message_type"].astype("string")
     reactions_df = df[message_type_series.isin(constants.REACTION_TYPES)].copy()
-    reactions_df["reaction_to"] = (
-        reactions_df["reaction_to"]
-        .astype("string")
-        .str.replace(r"^p:0/", "", regex=True)
-    )
+    reactions_df["reaction_part"] = reaction_part(reactions_df["reaction_to"])
+    reactions_df["reaction_to"] = normalize_reaction_guid(reactions_df["reaction_to"])
 
     # Build aggregations keyed by the original message guid that was reacted to
     # 1) reaction_counts_by_guid: guid -> number of reactions
     # 2) reactions_by_guid: guid -> list[(reactor_name, reaction_type)]
+    # 3) part_counts_by_guid: guid -> {part: count} (e.g. {"0": 1, "1": 3})
     reaction_counts_by_guid = reactions_df.groupby("reaction_to").size()
-    reactions_by_guid = reactions_df.groupby("reaction_to").apply(
-        lambda g: list(zip(g["sender"].tolist(), g["message_type"].tolist()))
-    )
+    # dict (not groupby.apply) so a chat with zero reactions doesn't crash
+    reactions_by_guid = {
+        guid: list(zip(g["sender"].tolist(), g["message_type"].tolist()))
+        for guid, g in reactions_df.groupby("reaction_to")
+    }
+    with_part = reactions_df[reactions_df["reaction_part"].notna()]
+    part_counts_by_guid = {
+        guid: {str(k): int(v) for k, v in g["reaction_part"].value_counts().items()}
+        for guid, g in with_part.groupby("reaction_to")
+    }
 
     # Keep only original messages (not reactions) and enrich them with the aggregations
     originals_df = df[df["reaction_to"].isna()].copy()
@@ -260,6 +291,9 @@ def add_reactions_for_each_message(df):
     originals_df["reactions_per_user"] = mapped_reactions_list.apply(
         lambda x: x if isinstance(x, list) else []
     )
+    originals_df["reaction_count_by_part"] = [
+        part_counts_by_guid.get(g, {}) for g in originals_df["guid"]
+    ]
     return originals_df
 
 
@@ -314,15 +348,11 @@ def compute_conversation_columns(df, minutes_threshold=None):
     # Attempt to map reactions to their parent conversation via reaction_to
     # Normalize GUIDs similarly to add_reactions_for_each_message
     guid_norm = (
-        df.get("guid").astype("string").str.replace(r"^p:0/", "", regex=True)
-        if "guid" in df.columns
-        else None
+        normalize_reaction_guid(df.get("guid")) if "guid" in df.columns else None
     )
     reaction_to = df.get("reaction_to")
     reaction_to_norm = (
-        reaction_to.astype("string").str.replace(r"^p:0/", "", regex=True)
-        if reaction_to is not None
-        else None
+        normalize_reaction_guid(reaction_to) if reaction_to is not None else None
     )
     if guid_norm is not None and reaction_to_norm is not None:
         # Build map from base message guid -> conversation number (non-reactions only)
