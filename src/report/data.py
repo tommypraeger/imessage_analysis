@@ -85,7 +85,7 @@ class ChatData:
             base = ["--name", str(source["name"])]
             if source.get("group", True):
                 base.append("--group")
-        args = get_analysis_args(["--function", "total", "--table"] + base)
+        args = get_analysis_args(["--function", "messages_sent", "--table"] + base)
         try:
             df = analysis.build_df(args)
         except sqlite3.OperationalError as exc:
@@ -192,7 +192,7 @@ class ChatData:
 
         rename: optional callable mapping member names to display names for point labels.
         """
-        parsed = self._args("total", ["--scatter"], window, args)
+        parsed = self._args("messages_sent", ["--scatter"], window, args)
         df, members = self.window_df(window), list(self.members)
         if rename is not None:
             df["sender"] = df["sender"].map(

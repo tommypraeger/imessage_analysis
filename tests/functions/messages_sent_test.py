@@ -1,6 +1,6 @@
 import pytest
-from src.functions.definitions.total import (
-    Total,
+from src.functions.definitions.messages_sent import (
+    MessagesSent,
     total_messages_category,
     percent_total_messages_category,
 )
@@ -32,7 +32,7 @@ from tests.testutils import *
     ids=format_param,
 )
 def test_table(csv, fn_args, expected_result):
-    run_table_test(Total(), "total", csv, fn_args, expected_result)
+    run_table_test(MessagesSent(), "messages_sent", csv, fn_args, expected_result)
 
 
 @pytest.mark.parametrize(
@@ -107,5 +107,11 @@ def test_table(csv, fn_args, expected_result):
 )
 def test_graph(csv, fn_args, category, graph_individual, expected_result):
     run_graph_test(
-        Total(), "total", csv, fn_args, category, graph_individual, expected_result
+        MessagesSent(),
+        "messages_sent",
+        csv,
+        fn_args,
+        category,
+        graph_individual,
+        expected_result,
     )

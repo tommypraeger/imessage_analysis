@@ -73,7 +73,7 @@ def test_award_caption_uses_current_winner(chat_data, tmp_path):
             {
                 "type": "award",
                 "title": "Messages",
-                "function": "total",
+                "function": "messages_sent",
                 "rank_by": "Total messages (excluding reactions)",
                 "caption": "{gold} wins",
             }

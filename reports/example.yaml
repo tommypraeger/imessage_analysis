@@ -45,7 +45,7 @@ slides:
   # ------------------------------------------------------------- awards
   - type: award
     title: Most Messages 🎙
-    function: total
+    function: messages_sent
     rank_by: Total messages (excluding reactions)
     columns: [Total messages (excluding reactions), Percent of total messages]
     caption: "{gold} sent the most."
@@ -151,7 +151,7 @@ slides:
 
   - type: line_chart
     title: Messages over the years
-    function: total
+    function: messages_sent
     category: Total messages (excluding reactions)
     interval: year
     all_time: true

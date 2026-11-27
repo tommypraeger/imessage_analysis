@@ -105,7 +105,7 @@ You may optionally also include a column titled `type`, which contains the mime 
 
 ### Functions
 
-#### Total
+#### Messages Sent
 This is the total number of messages sent by each person. It also shows what percent of the total messages each person has sent.
 
 #### Frequency

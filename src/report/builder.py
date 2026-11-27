@@ -369,7 +369,7 @@ class ReportBuilder:
 
         eff_series = table[eff_col] if eff_col else None
         if eff_col and entry.get("min_messages"):
-            totals = self.names.frame(self._members_table("total", window))
+            totals = self.names.frame(self._members_table("messages_sent", window))
             count = totals[
                 resolve_column(totals, "Total messages (excluding reactions)")
             ]
@@ -642,7 +642,7 @@ class ReportBuilder:
 
     def slide_person_cards(self, entry, window):
         """One 'Wrapped' card per member, with optional personal notes."""
-        totals = self._members_table("total", window)
+        totals = self._members_table("messages_sent", window)
         received = self._members_table("reactions_received", window)
         sent = self._members_table("reaction", window)
         originals = self.data.originals_with_reactions(window)

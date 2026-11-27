@@ -2,7 +2,7 @@
 // Includes a supportsScatter flag to indicate compatibility with scatter plots
 
 export const FUNCTION_OPTIONS = [
-  { value: "total", label: "Total", desc: "How many messages each person sends", supportsScatter: true },
+  { value: "messages_sent", label: "Messages Sent", desc: "How many messages each person sends", supportsScatter: true },
   { value: "reaction", label: "Reactions Sent", desc: "How many iMessage reactions each person sends", supportsScatter: true },
   { value: "reactions_received", label: "Reactions Received", desc: "How many iMessage reactions each person receives", supportsScatter: true },
   { value: "reaction_flow", label: "Reaction Flow", desc: "Reaction send/receive matrix; pick a reaction or view all", supportsScatter: false },

@@ -17,12 +17,12 @@ const SelectFunction = () => {
   );
   const { fetchCategories } = useAnalysisRunner();
 
-  // Default to 'total' if no function selected yet
+  // Default to 'messages_sent' if no function selected yet
   useEffect(() => {
     if (!func) {
-      setFunc("total");
+      setFunc("messages_sent");
       setCategory("");
-      fetchCategories("total", outputType, graphIndividual);
+      fetchCategories("messages_sent", outputType, graphIndividual);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -33,7 +33,7 @@ const SelectFunction = () => {
     <div>
       <h2 className="text-sm font-medium text-slate-700 mb-1">Analysis Type</h2>
       <SelectMenu
-        value={func || "total"}
+        value={func || "messages_sent"}
         onChange={(val) => {
           setFunc(val);
           setCategory("");

@@ -5,10 +5,10 @@ total_messages_category = "Total messages (excluding reactions)"
 percent_total_messages_category = "Percent of total messages"
 
 
-class Total(Function):
+class MessagesSent(Function):
     @staticmethod
     def get_function_name():
-        return "total"
+        return "messages_sent"
 
     @staticmethod
     def get_categories():

@@ -29,9 +29,9 @@ def main(args):
             "No messages found for the selected inputs (contact/group, CSV, and/or date range)."
         )
 
-    # Default to just getting total messages
+    # Default to just getting messages sent
     if args.function is None:
-        args.function = "total"
+        args.function = "messages_sent"
 
     # Swap raw ints for string message types (vectorized)
     try:
