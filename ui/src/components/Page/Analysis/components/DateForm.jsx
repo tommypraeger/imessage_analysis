@@ -1,6 +1,7 @@
 import { useMemo, useRef } from "react";
 import useAnalysisForm from "state/analysisStore";
 import { useShallow } from "zustand/react/shallow";
+import YearPicker from "./YearPicker";
 
 const DateForm = () => {
   const { startDate, endDate, setStartDate, setEndDate } = useAnalysisForm(
@@ -76,6 +77,7 @@ const DateForm = () => {
       <div className="flex flex-wrap items-center gap-4">
         <DateField label="Start" selectedDate={startDate} setDate={setStartDate} placeholder="YYYY-MM-DD" />
         <DateField label="End" selectedDate={endDate} setDate={setEndDate} placeholder="YYYY-MM-DD" />
+        <YearPicker />
       </div>
     </div>
   );

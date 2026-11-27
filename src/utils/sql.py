@@ -183,3 +183,19 @@ def get_all_chat_names(*, conn):
     cur = conn.execute(cmd)
     chat_names = cur.fetchall()
     return [str(chat_name[0]) for chat_name in chat_names]
+
+
+@with_ro_conn
+def get_time_range(name, *, conn):
+    """Return (min, max) raw message.date values for a chat, or (None, None)."""
+    chat_ids = helpers.get_chat_ids()[name]
+    placeholders = ",".join(["?"] * len(chat_ids))
+    query = f"""
+        SELECT MIN(m.date), MAX(m.date)
+        FROM message m
+        INNER JOIN chat_message_join cmj
+            ON cmj.message_id = m.ROWID AND cmj.chat_id IN ({placeholders})
+        WHERE m.date > 0
+    """
+    row = conn.execute(query, chat_ids).fetchone()
+    return (row[0], row[1]) if row else (None, None)

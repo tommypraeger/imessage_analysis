@@ -220,6 +220,11 @@ def filter_by_date(df, from_date, to_date, use_seconds=True):
         if start is not None:
             df = df[df["time"] >= start]
         if end is not None:
-            df = df[df["time"] <= end]
+            if " " in to_date.strip():
+                # explicit time given: inclusive up to that instant
+                df = df[df["time"] <= end]
+            else:
+                # date only: include the whole end day
+                df = df[df["time"] < end + datetime.timedelta(days=1)]
 
     return df

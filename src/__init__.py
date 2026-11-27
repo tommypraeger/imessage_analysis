@@ -1,6 +1,6 @@
 import json
 from sqlite3 import OperationalError
-from src.actions.analysis import analysis, get_categories
+from src.actions.analysis import analysis, get_categories, get_chat_years
 from src.actions.contacts import (
     add_contact,
     edit_contact,
@@ -45,6 +45,10 @@ def main(action, args):
         if action == "get_categories":
             args = parse_args.get_get_categories_args(args)
             response = get_categories.main(args)
+
+        if action == "get_chat_years":
+            args = parse_args.get_get_chat_years_args(args)
+            response = get_chat_years.main(args)
 
     except OperationalError:
         response = helpers.make_error_message(

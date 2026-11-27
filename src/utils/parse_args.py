@@ -319,3 +319,12 @@ def get_get_categories_args(args):
     )
 
     return parser.parse_args(args)
+
+
+def get_get_chat_years_args(args):
+    parser = argparse.ArgumentParser(description="get year range of a chat")
+    parser.add_argument("--name", type=str, help="name of person or group chat")
+    parser.add_argument("--group", action="store_true", help="chat is a group chat")
+    parser.add_argument("--csv", action="store_true", help="messages are in a csv")
+    parser.add_argument("--csv-file-path", type=str, help="path to messages csv")
+    return parser.parse_args(args)
