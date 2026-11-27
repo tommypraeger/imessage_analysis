@@ -32,7 +32,9 @@ class ReactionFlow(Function):
 
         if reaction_filter:
             # Single matrix: reactors on rows, receivers on columns
-            result_dict["tableData"] = self._single_matrix(df, reaction_filter, chat_members)
+            result_dict["tableData"] = self._single_matrix(
+                df, reaction_filter, chat_members
+            )
             return df
 
         # Legacy per-receiver tables
@@ -59,7 +61,10 @@ class ReactionFlow(Function):
         headers = ["Reactor"] + chat_members
         rows = []
         for reactor in chat_members:
-            rows.append([reactor] + [counts[reactor].get(receiver, 0) for receiver in chat_members])
+            rows.append(
+                [reactor]
+                + [counts[reactor].get(receiver, 0) for receiver in chat_members]
+            )
         return {
             "headers": headers,
             "rows": rows,
