@@ -229,3 +229,18 @@ def test_photo_orientation_is_baked_in(tmp_path):
     with Image.open(out) as im:
         assert im.size == (300, 400)
         assert im.getexif().get(0x0112) in (None, 1)
+
+
+def test_habits_shares_are_percentages(chat_data, tmp_path):
+    spec = {"slides": [{"type": "habits"}]}
+    builder = ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data)
+    habits = builder._habits(Window())
+    assert set(habits.index) == set(chat_data.members)
+    for col in ("Late night", "Mornings", "Work hours", "Weekends"):
+        assert habits[col].between(0, 100).all()
+    builder.build(str(tmp_path / "habits.pptx"))
+    titles = [
+        s.shapes[0].text_frame.text
+        for s in Presentation(str(tmp_path / "habits.pptx")).slides
+    ]
+    assert not any(t.startswith("⚠️") for t in titles)

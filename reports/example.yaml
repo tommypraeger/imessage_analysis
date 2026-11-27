@@ -219,13 +219,26 @@ slides:
     sort: overall          # overall (best average first) | latest | name
     years: [2025, 2026]
 
+  - type: line_chart
+    title: What time we talk
+    function: messages_sent
+    category: Total messages (excluding reactions)
+    interval: hour_of_day    # also day_of_week; day / week / month / year
+    chart: column            # single series as bars (default: line)
+    # normalize: true        # each line as % of its own total
+
+  - type: habits             # per person: peak hour/day, late-night %, ...
+    title: Night Owls & Early Birds
+    rank_by: Late night  # or Mornings, Work hours, Weekends
+
   - type: person_cards     # alias: player_cards
     title: "{name}'s 2026"
     caption: "[say something nice]"
     moments: 3             # top messages shown on each card
     # stats: [messages, days_active, reactions_sent, reactions_received,
     #         reactions_per_message, participation_rate, conversations_started,
-    #         conversation_value, median_conversation, cva]
+    #         conversation_value, median_conversation, peak_hour,
+    #         busiest_day, late_night, cva]
     people:
       # Avery:
       #   caption: a custom caption for this card

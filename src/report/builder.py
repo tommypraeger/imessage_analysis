@@ -163,6 +163,7 @@ class ReportBuilder:
             "person_cards": self.slide_person_cards,
             "player_cards": self.slide_person_cards,
             "by_year": self.slide_by_year,
+            "habits": self.slide_habits,
             "top_conversations": self.slide_top_conversations,
             "conversation_starters": self.slide_conversation_starters,
         }
@@ -494,18 +495,39 @@ class ReportBuilder:
         only = entry.get("only")
         if only:
             series = {k: v for k, v in series.items() if k in only}
+        number_format = entry.get("number_format", "General")
+        if entry.get("normalize"):  # each line as % of its own total
+            series = {
+                k: [100 * (x or 0) / (sum(v_ or 0 for v_ in v) or 1) for x in v]
+                for k, v in series.items()
+            }
+            if number_format == "General":
+                number_format = '0"%"'
         slide = self._base(entry)
-        box = self.deck.content_box(Inches(1.6))
+        box = self.deck.content_box(Inches(1.9 if entry.get("subtitle") else 1.6))
         if entry.get("caption"):
             box = (box[0], box[1], box[2], box[3] - Inches(0.8))
-        self.deck.line_chart(
-            slide,
-            result["labels"],
-            series,
-            box,
-            title=entry.get("chart_title", entry["category"]),
-            number_format=entry.get("number_format", "General"),
-        )
+        if entry.get("chart") == "column" and len(series) == 1:
+            values = next(iter(series.values()))
+            if number_format == "General":
+                number_format = "#,##0" if max(values, default=0) >= 100 else "0.0"
+            self.deck.bar_chart(
+                slide,
+                result["labels"],
+                values,
+                box,
+                horizontal=False,
+                number_format=number_format,
+            )
+        else:
+            self.deck.line_chart(
+                slide,
+                result["labels"],
+                series,
+                box,
+                title=entry.get("chart_title", entry["category"]),
+                number_format=number_format,
+            )
         self._caption(slide, entry, {})
         self._notes(slide, entry, window)
 
@@ -752,6 +774,14 @@ class ReportBuilder:
                 "{:.1f}",
             ),
         }
+        habits = self._habits(window)
+        stats["peak_hour"] = ("Peak hour", habits["Peak hour"], None)
+        stats["busiest_day"] = ("Busiest day", habits["Busiest day"], None)
+        stats["late_night"] = (
+            "Late-night share",
+            habits["Late night"].astype(float),
+            "{:.1f}%",
+        )
         try:
             cva = self._members_table("cva_plus", window)
             stats["cva"] = ("CVA+", cva.iloc[:, 0], "{:.1f}")
@@ -787,8 +817,14 @@ class ReportBuilder:
             for i, key in enumerate(keys):
                 label, series, fmt = stats[key]
                 value = series.get(member, 0)
-                rank = int(series.rank(method="min", ascending=False).get(member, 0))
-                medal = MEDALS.get(rank, "")
+                if fmt is None:  # descriptive stat (e.g. peak hour): no rank
+                    value_text, rank_text = str(value), ""
+                else:
+                    rank = int(
+                        series.rank(method="min", ascending=False).get(member, 0)
+                    )
+                    value_text = fmt.format(value)
+                    rank_text = f"#{rank} of {n_members} {MEDALS.get(rank, '')}"
                 self.deck.text(
                     slide,
                     (
@@ -800,13 +836,13 @@ class ReportBuilder:
                     [
                         {"text": label, "size": 14, "color": self.theme.muted},
                         {
-                            "text": fmt.format(value),
+                            "text": value_text,
                             "size": 26,
                             "bold": True,
                             "space_before": 2,
                         },
                         {
-                            "text": f"#{rank} of {n_members} {medal}".rstrip(),
+                            "text": rank_text.rstrip(),
                             "size": 13,
                             "color": self.theme.accent,
                         },
@@ -860,6 +896,77 @@ class ReportBuilder:
                 window,
                 CONTEXT_HELP + "\n".join(moment_keys) if moment_keys else "",
             )
+
+    # ---------------------------------------------------------------- habits
+    def _habits(self, window) -> pd.DataFrame:
+        """Per member: when they send messages (reactions excluded)."""
+        from src.functions.function import DAY_OF_WEEK_LABELS, HOUR_OF_DAY_LABELS
+
+        df = self.data.window_df(window)
+        df = df[~df["message_type"].isin(constants.REACTION_TYPES)]
+        df = df[df["sender"].isin(self.data.members)]
+        hour, dow = df["time"].dt.hour, df["time"].dt.dayofweek
+        g = df.groupby("sender")
+        total = g.size()
+        rows = pd.DataFrame(
+            {
+                "Peak hour": hour.groupby(df["sender"]).agg(
+                    lambda h: HOUR_OF_DAY_LABELS[h.value_counts().idxmax()]
+                ),
+                "Busiest day": dow.groupby(df["sender"]).agg(
+                    lambda d: DAY_OF_WEEK_LABELS[d.value_counts().idxmax()]
+                ),
+                "Late night": (hour < 5).groupby(df["sender"]).sum() / total * 100,
+                "Mornings": ((hour >= 5) & (hour < 9)).groupby(df["sender"]).sum()
+                / total
+                * 100,
+                "Work hours": ((dow < 5) & (hour >= 9) & (hour < 17))
+                .groupby(df["sender"])
+                .sum()
+                / total
+                * 100,
+                "Weekends": (dow >= 5).groupby(df["sender"]).sum() / total * 100,
+            }
+        )
+        return rows.reindex(self.data.members)
+
+    def slide_habits(self, entry, window):
+        """Night owls, early birds, slackers: when each person texts."""
+        frame = self._habits(window)
+        rank_by = resolve_column(frame, entry.get("rank_by", "Late night"))
+        frame = frame.sort_values(rank_by, ascending=False)
+        places = podium(frame[rank_by].astype(float))
+        values = place_values(
+            [Placing(p.rank, self.names(p.name), p.value) for p in places]
+        )
+        frame.index = [self.names(m) for m in frame.index]
+        if entry.get("columns"):
+            frame = frame[[resolve_column(frame, c) for c in entry["columns"]]]
+        entry = {
+            "subtitle": "Late night 12–5am · Mornings 5–9am · Work hours Mon–Fri 9–5",
+            **entry,
+        }
+        slide = self._base(entry, values, title_default="Night Owls & Early Birds")
+        box = self.deck.content_box(Inches(1.9 if entry.get("subtitle") else 1.7))
+        if entry.get("caption"):
+            box = (box[0], box[1], box[2], box[3] - Inches(0.8))
+        pct = [c for c in frame.columns if c not in ("Peak hour", "Busiest day")]
+        self.deck.table(
+            slide,
+            frame,
+            box,
+            highlight=rank_by,
+            font_size=entry.get("font_size"),
+            formats={c: "{:.1f}%" for c in pct},
+        )
+        self._caption(slide, entry, values)
+        self._notes(
+            slide,
+            entry,
+            window,
+            "Share of each person's own messages (reactions excluded).",
+            values,
+        )
 
     # -------------------------------------------------------------- by year
     def slide_by_year(self, entry, window):
