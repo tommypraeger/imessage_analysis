@@ -10,6 +10,7 @@ from pptx import Presentation
 
 from src.report.builder import ReportBuilder, fill_template, podium
 from src.report.data import ChatData, Window
+from src.utils import constants
 from tests.report.fake_chat import make_chat
 
 EXAMPLE = os.path.join("reports", "example.yaml")
@@ -134,3 +135,97 @@ def test_photo_messages_are_embedded(chat_data, tmp_path):
     assert sum(has_pic[2:]) == 1  # only the winner's person card
     texts = " ".join(sh.text_frame.text for sh in slides[0].shapes if sh.has_text_frame)
     assert "add it by hand" not in texts
+
+
+def test_conversation_spread_rewards_balance(chat_data):
+    convs = chat_data.conversations(Window.from_spec({}))
+    assert (convs["effective_participants"] <= convs["participants"] + 1e-9).all()
+    assert (convs["spread"] <= 1 + 1e-9).all()
+    solo = convs[convs["participants"] == 1]
+    assert (solo["effective_participants"].round(9) == 1).all()
+    # ranked best first
+    assert convs["score"].is_monotonic_decreasing
+
+
+def test_by_year_group_totals_match_messages(chat_data, tmp_path):
+    spec = {
+        "slides": [
+            {
+                "type": "by_year",
+                "title": "Messages",
+                "function": "messages_sent",
+                "column": "Total messages (excluding reactions)",
+                "mode": "group",
+                "years": [2025, 2026],
+            }
+        ]
+    }
+    out = tmp_path / "years.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    chart = next(
+        sh.chart for sh in Presentation(str(out)).slides[0].shapes if sh.has_chart
+    )
+    values = list(chart.plots[0].series[0].values)
+    df = chat_data.df
+    originals = df[~df["message_type"].isin(constants.REACTION_TYPES)]
+    expected = [float((originals["time"].dt.year == y).sum()) for y in (2025, 2026)]
+    assert values == expected
+
+
+def test_top_conversations_use_written_summaries(chat_data, tmp_path):
+    window = Window.from_spec({"from": "2026-01-01", "to": "2026-03-31"})
+    best = chat_data.conversations(window).iloc[0]["start"]
+    spec = {
+        "window": {"from": "2026-01-01", "to": "2026-03-31"},
+        "slides": [
+            {
+                "type": "top_conversations",
+                "n": 3,
+                "summaries": {best.strftime("%Y-%m-%d %H:%M"): "The big one"},
+            }
+        ],
+    }
+    out = tmp_path / "convs.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    table = next(
+        sh.table for sh in Presentation(str(out)).slides[0].shapes if sh.has_table
+    )
+    assert table.cell(0, 2).text == "What happened"
+    assert table.cell(1, 2).text == "The big one"
+    assert len(list((tmp_path / "build" / "conversations").glob("*.txt"))) == 3
+
+
+def test_context_line_appears_under_message(chat_data, tmp_path):
+    window = Window.from_spec({"from": "2026-01-01", "to": "2026-03-31"})
+    top = chat_data.top_messages(window, n=1).iloc[0]
+    key = top["time"].strftime("%Y-%m-%d %H:%M")
+    spec = {
+        "window": {"from": "2026-01-01", "to": "2026-03-31"},
+        "context": {key: "the backstory"},
+        "slides": [{"type": "top_messages", "n": 1}],
+    }
+    out = tmp_path / "ctx.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    texts = [
+        sh.text_frame.text
+        for sh in Presentation(str(out)).slides[0].shapes
+        if sh.has_text_frame
+    ]
+    assert any(t.endswith("the backstory") for t in texts)
+    assert key in (tmp_path / "ctx_notes.md").read_text()
+
+
+def test_photo_orientation_is_baked_in(tmp_path):
+    from PIL import Image
+
+    from src.report.data import attachment_image
+
+    src = tmp_path / "IMG_1.jpg"
+    exif = Image.Exif()
+    exif[0x0112] = 6  # stored sideways, "rotate 90° clockwise to view"
+    Image.new("RGB", (400, 300), "red").save(src, exif=exif)
+    row = {"type": "image/jpeg", "attachment_path": str(src), "guid": "g1"}
+    out = attachment_image(row, str(tmp_path / "assets"))
+    with Image.open(out) as im:
+        assert im.size == (300, 400)
+        assert im.getexif().get(0x0112) in (None, 1)

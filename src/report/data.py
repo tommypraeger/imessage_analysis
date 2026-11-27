@@ -10,12 +10,14 @@ import contextlib
 import datetime as dt
 import io
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
+import numpy as np
 import pandas as pd
 
 from src import functions
@@ -253,6 +255,88 @@ class ChatData:
             counts = counts.reindex(pd.date_range(start, end, freq="D"), fill_value=0)
         return counts
 
+    def days_active(self, window: Window) -> pd.Series:
+        """Distinct calendar days each member sent anything (reactions count)."""
+        df = self.window_df(window)
+        days = df.groupby("sender")["time"].apply(lambda t: t.dt.normalize().nunique())
+        return days.reindex(self.members, fill_value=0)
+
+    def conversations(
+        self,
+        window: Window,
+        minutes: int = constants.DEFAULT_CONVERSATION_STARTER_THRESHOLD_MINUTES,
+        reaction_weight: float = 1.0,
+        spread_power: float = 1.0,
+    ) -> pd.DataFrame:
+        """One row per conversation that starts inside the window, with a score.
+
+        A conversation is a run of messages with no gap longer than `minutes`
+        (same rule as the conversation_starter / participation functions).
+
+        score = (messages + reaction_weight * reactions) * spread ** spread_power
+        spread = effective participants / chat members, where effective
+        participants = exp(entropy of who sent the messages). It equals the
+        head count when everyone talks equally and shrinks toward 1 when one
+        or two people dominate.
+        """
+        key = (
+            "conversations",
+            window.start,
+            window.end,
+            minutes,
+            reaction_weight,
+            spread_power,
+        )
+        if key in self._cache:
+            return self._cache[key].copy()
+        df = self.df.sort_values("time", kind="stable").copy()
+        df = helpers.compute_conversation_columns(df, minutes_threshold=minutes)
+        mtype = df["message_type"].astype(str)
+        is_reaction = mtype.isin(constants.REACTION_TYPES) | mtype.str.startswith(
+            "removed"
+        )
+        msgs = df[~is_reaction & df["sender"].isin(self.members)]
+        reacts = df[mtype.isin(constants.REACTION_TYPES)]
+
+        conv = "conversation number"
+        grouped = msgs.groupby(conv)
+        first = msgs.drop_duplicates(conv, keep="first").set_index(conv)
+        out = pd.DataFrame(
+            {
+                "start": grouped["time"].min(),
+                "end": grouped["time"].max(),
+                "starter": first["sender"],
+                "opener_text": first["text"],
+                "opener_type": first["type"] if "type" in first else None,
+                "messages": grouped.size(),
+                "participants": grouped["sender"].nunique(),
+            }
+        )
+        counts = msgs.groupby([conv, "sender"]).size()
+        share = counts / counts.groupby(level=0).transform("sum")
+        entropy = -(share * np.log(share)).groupby(level=0).sum()
+        out["effective_participants"] = np.exp(entropy)
+        out["reactions"] = reacts.groupby(conv).size().reindex(out.index, fill_value=0)
+        out["spread"] = out["effective_participants"] / max(len(self.members), 1)
+        out["score"] = (out["messages"] + reaction_weight * out["reactions"]) * out[
+            "spread"
+        ] ** spread_power
+        if window.start is not None:
+            out = out[out["start"] >= window.start]
+        if window.end is not None:
+            out = out[out["start"] <= window.end]
+        out = out.sort_values(["score", "start"], ascending=[False, True])
+        self._cache[key] = out
+        return out.copy()
+
+    def conversation_messages(self, conv_start, conv_end, n: int = 5) -> pd.DataFrame:
+        """Most-reacted messages inside one conversation's time span."""
+        window = Window(conv_start, conv_end)
+        df = self.originals_with_reactions(window)
+        return df.sort_values(["reaction_count", "time"], ascending=[False, True]).head(
+            n
+        )
+
     def messages_on(self, day: dt.date, window: Window, n: int = 5) -> pd.DataFrame:
         day_ts = pd.Timestamp(day).normalize()
         df = self.originals_with_reactions(window)
@@ -279,11 +363,47 @@ def message_preview(row, limit: int = 220, by_hand: bool = True) -> str:
             " (add it by hand)" if by_hand else ""
         )
     text = row.get("text").replace("\ufffc", "").strip()
+    link = re.fullmatch(r"https?://(?:www\.)?([^/\s]+)\S*", text)
+    if link:
+        return f"🔗 {link.group(1)} link"
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 # Formats python-pptx/PIL place directly; everything else (HEIC, TIFF...) goes via sips
 _PLACEABLE = {".jpg", ".jpeg", ".png", ".gif", ".bmp"}
+
+
+# e.g. iPhone "MPO" files are named .jpg but python-pptx refuses them
+_PLACEABLE_FORMATS = {"JPEG", "PNG", "GIF", "BMP"}
+
+
+def _image_format(path: str) -> Optional[str]:
+    from PIL import Image
+
+    try:
+        with Image.open(path) as im:
+            return im.format
+    except OSError:
+        return None
+
+
+def _apply_orientation(path: str) -> None:
+    """Rotate pixels to match the camera's EXIF orientation tag.
+
+    Phones save photos unrotated plus a tag saying how to turn them; slide
+    apps ignore the tag on embedded pictures, so bake the rotation in.
+    """
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(path) as im:
+            if im.getexif().get(0x0112, 1) in (None, 1) or im.format == "GIF":
+                return
+            fixed = ImageOps.exif_transpose(im)
+            fmt = im.format
+        fixed.save(path, format=fmt)
+    except OSError:
+        pass
 
 
 def attachment_image(row, out_dir: str, max_px: int = 1600) -> Optional[str]:
@@ -303,16 +423,17 @@ def attachment_image(row, out_dir: str, max_px: int = 1600) -> Optional[str]:
     stem = f"msg_{row.get('guid') or os.path.splitext(os.path.basename(src))[0]}"
     ext = os.path.splitext(src)[1].lower()
     try:
-        if ext in _PLACEABLE:
+        if ext in _PLACEABLE and _image_format(src) in _PLACEABLE_FORMATS:
             dest = os.path.join(out_dir, stem + ext)
             shutil.copyfile(src, dest)
-            return dest
-        dest = os.path.join(out_dir, stem + ".jpg")
-        subprocess.run(
-            ["sips", "-s", "format", "jpeg", "-Z", str(max_px), src, "--out", dest],
-            check=True,
-            capture_output=True,
-        )
+        else:
+            dest = os.path.join(out_dir, stem + ".jpg")
+            subprocess.run(
+                ["sips", "-s", "format", "jpeg", "-Z", str(max_px), src, "--out", dest],
+                check=True,
+                capture_output=True,
+            )
+        _apply_orientation(dest)
         return dest
     except (OSError, subprocess.CalledProcessError):
         return None

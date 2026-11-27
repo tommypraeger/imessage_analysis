@@ -210,22 +210,29 @@ class Deck:
         highlight: Optional[str] = None,
         index_label: Optional[str] = "Names",
         font_size: Optional[int] = None,
+        widths: Optional[List[float]] = None,
+        formats: Optional[Dict[str, str]] = None,
     ):
         data = df.reset_index() if index_label else df
         if index_label and data.columns[0] != index_label:
             data = data.rename(columns={data.columns[0]: index_label})
         rows, cols = len(data) + 1, len(data.columns)
         left, top, width, height = box
-        row_h = Inches(0.5)
-        height = min(height, row_h * rows)
+        row_h = min(Inches(0.5), int(height / rows))
+        height = row_h * rows
         gshape = slide.shapes.add_table(rows, cols, left, top, width, height)
         gshape.name = "Data table"
         tbl = gshape.table
         size = Pt(font_size or self.theme.table_size)
-        first_w = int(width * (0.26 if cols > 2 else 0.5))
-        tbl.columns[0].width = first_w
-        for c in range(1, cols):
-            tbl.columns[c].width = int((width - first_w) / (cols - 1))
+        if widths and len(widths) == cols:
+            total = sum(widths)
+            for c, w in enumerate(widths):
+                tbl.columns[c].width = int(width * w / total)
+        else:
+            first_w = int(width * (0.26 if cols > 2 else 0.5))
+            tbl.columns[0].width = first_w
+            for c in range(1, cols):
+                tbl.columns[c].width = int((width - first_w) / (cols - 1))
 
         def style(cell, text, bold=False, fill=None, align=PP_ALIGN.LEFT, color=None):
             cell.text = text
@@ -244,6 +251,14 @@ class Deck:
                 run.font.name = self.theme.font
                 run.font.color.rgb = rgb(color or self.theme.text)
 
+        aligns = [
+            (
+                PP_ALIGN.LEFT
+                if c == 0 or not pd.api.types.is_numeric_dtype(data[col])
+                else PP_ALIGN.RIGHT
+            )
+            for c, col in enumerate(data.columns)
+        ]
         for c, col in enumerate(data.columns):
             label = f"{col} ▼" if col == highlight else str(col)
             style(
@@ -251,16 +266,23 @@ class Deck:
                 label,
                 bold=True,
                 fill=self.theme.table_header,
-                align=PP_ALIGN.LEFT if c == 0 else PP_ALIGN.RIGHT,
+                align=aligns[c],
             )
         formatters = {col: column_formatter(data[col]) for col in data.columns}
+        for col, fmt in (formats or {}).items():
+            if col in formatters:
+                formatters[col] = lambda v, fmt=fmt: (
+                    ""
+                    if v is None or (isinstance(v, float) and math.isnan(v))
+                    else fmt.format(v)
+                )
         for r, (_, row) in enumerate(data.iterrows(), start=1):
             for c, col in enumerate(data.columns):
                 style(
                     tbl.cell(r, c),
                     formatters[col](row[col]),
                     bold=(col == highlight),
-                    align=PP_ALIGN.LEFT if c == 0 else PP_ALIGN.RIGHT,
+                    align=aligns[c],
                 )
         return gshape
 
@@ -357,6 +379,8 @@ class Deck:
         fill.fore_color.rgb = rgb(self.theme.accent)
         if horizontal:
             chart.category_axis.reverse_order = True
+        chart.value_axis.tick_labels.number_format = number_format
+        chart.value_axis.tick_labels.number_format_is_linked = False
         chart.value_axis.visible = False
         chart.value_axis.has_major_gridlines = False
         return gframe

@@ -36,6 +36,19 @@ theme:
   # template: theme.pptx   # design masters in Keynote → File › Export To › PowerPoint
   # layout: Blank          # which layout of the template to build on
 
+# Backstory shown under a top message or player-card moment, keyed by the
+# message's date and time (the notes file lists keys for every message shown).
+context:
+  # 2026-03-14 18:42: right after the buzzer beater
+
+# Conversation slides (and player cards) score conversations like this.
+# Score = (messages + reaction_weight × reactions) × spread^spread_power,
+# spread = effective number of people talking ÷ chat members.
+conversation_score:
+  minutes: 60
+  reaction_weight: 1
+  spread_power: 1
+
 slides:
   - type: title
 
@@ -179,9 +192,40 @@ slides:
       y_function: word_length
       y_category: Average letters per word
 
-  - type: person_cards
+  - type: top_conversations
+    title: Top Conversations 💬
+    n: 6
+    caption: "{gold} started the best one."
+    summaries:             # replaces the opener; keyed by start date (+ time)
+      # 2026-03-14 18:30: game 7 meltdown
+    # transcripts for writing these land in build/conversations/
+
+  - type: conversation_starters
+    title: Best Conversation Starters 🎬
+    rank_by: Total value   # or Started, Mean score, Median score, Best
+
+  - type: by_year          # one stat across years
+    title: Messages per year
+    function: messages_sent
+    column: Total messages (excluding reactions)
+    mode: group            # group = summed into one bar per year
+    years: [2025, 2026]
+
+  - type: by_year
+    title: Share of messages by year (%)
+    function: messages_sent
+    column: Percent of total messages
+    chart: table           # table (members × years) or line
+    sort: overall          # overall (best average first) | latest | name
+    years: [2025, 2026]
+
+  - type: person_cards     # alias: player_cards
     title: "{name}'s 2026"
     caption: "[say something nice]"
+    moments: 3             # top messages shown on each card
+    # stats: [messages, days_active, reactions_sent, reactions_received,
+    #         reactions_per_message, participation_rate, conversations_started,
+    #         conversation_value, median_conversation, cva]
     people:
       # Avery:
       #   caption: a custom caption for this card

@@ -45,6 +45,12 @@ REACTION_EMOJI = {
 }
 
 
+CONTEXT_HELP = (
+    "Add a line under a message with the spec's top-level `context:` map, "
+    "keyed by the message's date and time:\n"
+)
+
+
 # --------------------------------------------------------------------- helpers
 class Names:
     """Display names: 'first' (default), 'full', or explicit overrides."""
@@ -140,6 +146,7 @@ class ReportBuilder:
         self.deck = Deck(self.theme)
         self.data = data or ChatData.load(self._resolve_source(spec.get("source", {})))
         self.asset_dir = os.path.join(base_dir, "build", "assets")
+        self.context = {str(k): str(v) for k, v in (spec.get("context") or {}).items()}
         self.renderers: Dict[str, Callable] = {
             "title": self.slide_title,
             "agenda": self.slide_agenda,
@@ -154,6 +161,10 @@ class ReportBuilder:
             "top_messages": self.slide_top_messages,
             "top_days": self.slide_top_days,
             "person_cards": self.slide_person_cards,
+            "player_cards": self.slide_person_cards,
+            "by_year": self.slide_by_year,
+            "top_conversations": self.slide_top_conversations,
+            "conversation_starters": self.slide_conversation_starters,
         }
 
     @classmethod
@@ -513,6 +524,78 @@ class ReportBuilder:
         self._notes(slide, entry, window)
 
     # ------------------------------------------------------------- highlights
+    def _message_block(
+        self,
+        slide,
+        row,
+        box,
+        quote_size=22,
+        meta_size=16,
+        big=False,
+        name="Message",
+        show_sender=True,
+        limit=220,
+    ):
+        """One message: quote (or its photo) plus sender, date and reactions."""
+        counts = Counter(t for _, t in (row["reactions_per_user"] or []))
+        reacts = "  ".join(
+            f"{REACTION_EMOJI.get(t, t)} {c}" for t, c in counts.most_common()
+        )
+        when = row["time"].strftime("%b %-d")
+        left, top, width, height = box
+        photo = attachment_image(row, self.asset_dir)
+        if photo:
+            # photo on the left (half the slide when big), text beside it
+            img_w = int(width * 0.5) if big else int(height * 1.4)
+            self.deck.image(
+                slide,
+                photo,
+                (left, top + Inches(0.05), img_w, height - Inches(0.1)),
+            )
+            gap = Inches(0.3)
+            left, width = left + img_w + gap, width - img_w - gap
+            quote_size = min(quote_size, 32)
+        if photo and not big:
+            limit = min(limit, 60)  # caption sits beside a thumbnail
+        quote = message_preview(row, limit, by_hand=not photo)
+        if not is_attachment(row) and not quote.startswith("🔗"):
+            quote = f"“{quote}”"
+        meta = f"{when}   ·   {reacts}"
+        if show_sender:
+            meta = f"— {self.names(row['sender'])}, {meta}"
+        key = row["time"].strftime("%Y-%m-%d %H:%M")
+        paras = [
+            {"text": quote, "size": quote_size, "bold": True},
+            {
+                "text": meta,
+                "size": meta_size,
+                "color": self.theme.muted,
+                "space_before": 12 if big else 4,
+            },
+        ]
+        context = self.context.get(key)
+        if context:
+            paras.append(
+                {
+                    "text": context,
+                    "size": meta_size + (2 if big else 1),
+                    "italic": True,
+                    "color": self.theme.accent,
+                    "space_before": 8 if big else 2,
+                }
+            )
+        self.deck.text(
+            slide,
+            (left, top, width, height),
+            paras,
+            anchor=MSO_ANCHOR.MIDDLE if big else MSO_ANCHOR.TOP,
+            name=name,
+        )
+        preview = message_preview(row, 50, by_hand=False)
+        return f"   {key}: {self.names(row['sender'])}: {preview}" + (
+            f"  → {context}" if context else ""
+        )
+
     def slide_top_messages(self, entry, window):
         n = int(entry.get("n", 3))
         rtype = entry.get("reaction_type")
@@ -525,58 +608,19 @@ class ReportBuilder:
         if entry.get("caption"):
             height -= Inches(0.9)
         per = height / max(n, 1)
+        quote_size = 40 if n == 1 else 22 if n <= 3 else 18
+        keys = []
         for i, (_, row) in enumerate(top.iterrows()):
-            counts = Counter(t for _, t in (row["reactions_per_user"] or []))
-            reacts = "  ".join(
-                f"{REACTION_EMOJI.get(t, t)} {c}" for t, c in counts.most_common()
-            )
-            when = row["time"].strftime("%b %-d")
-            quote_size = 40 if n == 1 else 22 if n <= 3 else 18
-            row_box = (left, int(top_ + i * per), width, int(per))
-            photo = attachment_image(row, self.asset_dir)
-            if photo:
-                # photo on the left (whole slide for n == 1), text beside it
-                img_w = int(width * 0.5) if n == 1 else int(per * 1.4)
-                self.deck.image(
+            keys.append(
+                self._message_block(
                     slide,
-                    photo,
-                    (
-                        row_box[0],
-                        row_box[1] + Inches(0.05),
-                        img_w,
-                        row_box[3] - Inches(0.1),
-                    ),
+                    row,
+                    (left, int(top_ + i * per), width, int(per)),
+                    quote_size=quote_size,
+                    meta_size=22 if n == 1 else 16,
+                    big=n == 1,
+                    name=f"Message {i + 1}",
                 )
-                gap = Inches(0.4)
-                row_box = (
-                    left + img_w + gap,
-                    row_box[1],
-                    width - img_w - gap,
-                    row_box[3],
-                )
-                quote_size = min(quote_size, 32)
-            self.deck.text(
-                slide,
-                row_box,
-                [
-                    {
-                        "text": (
-                            message_preview(row, by_hand=not photo)
-                            if is_attachment(row)
-                            else f"“{message_preview(row)}”"
-                        ),
-                        "size": quote_size,
-                        "bold": True,
-                    },
-                    {
-                        "text": f"— {self.names(row['sender'])}, {when}   ·   {reacts}",
-                        "size": 22 if n == 1 else 16,
-                        "color": self.theme.muted,
-                        "space_before": 12 if n == 1 else 4,
-                    },
-                ],
-                anchor=MSO_ANCHOR.MIDDLE if n == 1 or photo else MSO_ANCHOR.TOP,
-                name=f"Message {i + 1}",
             )
         self._caption(slide, entry, values)
         self._notes(
@@ -585,7 +629,9 @@ class ReportBuilder:
             window,
             "Ranked by total reactions"
             + (f" of type '{rtype}'" if rtype else "")
-            + ".",
+            + ".\n\n"
+            + CONTEXT_HELP
+            + "\n".join(keys),
             values,
         )
 
@@ -640,167 +686,462 @@ class ReportBuilder:
             "(to jog your memory):\n" + "\n".join(notes),
         )
 
-    def slide_person_cards(self, entry, window):
-        """One 'Wrapped' card per member, with optional personal notes."""
+    # -------------------------------------------------------------- players
+    DEFAULT_STATS = [
+        "messages",
+        "days_active",
+        "reactions_sent",
+        "reactions_received",
+        "reactions_per_message",
+        "participation_rate",
+        "conversations_started",
+        "conversation_value",
+    ]
+
+    def _player_stats(self, window, scoring) -> Dict[str, dict]:
+        """name -> {stat key: (label, value, higher_is_better)} for every member."""
         totals = self._members_table("messages_sent", window)
         received = self._members_table("reactions_received", window)
         sent = self._members_table("reaction", window)
+        part = self._members_table("participation", window)
+        days = self.data.days_active(window)
+        convs = self.data.conversations(window, **scoring)
+        started = convs.groupby("starter")["score"].agg(["count", "sum", "median"])
+        started = started.reindex(self.data.members).fillna(0)
+        n_days = len(self.data.daily_counts(window))
+        stats = {
+            "messages": (
+                "Messages",
+                totals["Total messages (excluding reactions)"],
+                "{:,.0f}",
+            ),
+            "days_active": ("Days active", days, "{:,.0f}" + f" of {n_days}"),
+            "reactions_sent": (
+                "Reactions sent",
+                sent[resolve_column(sent, "Reactions sent")],
+                "{:,.0f}",
+            ),
+            "reactions_received": (
+                "Reactions received",
+                received["Total reactions received"],
+                "{:,.0f}",
+            ),
+            "reactions_per_message": (
+                "Reactions / message",
+                received["Reactions received per message"],
+                "{:.2f}",
+            ),
+            "participation_rate": (
+                "Participation rate",
+                part["Participation rate"],
+                "{:.1f}%",
+            ),
+            "conversations_started": (
+                "Conversations started",
+                started["count"],
+                "{:,.0f}",
+            ),
+            "conversation_value": (
+                "Conversation value started",
+                started["sum"],
+                "{:,.0f}",
+            ),
+            "median_conversation": (
+                "Median conversation started",
+                started["median"],
+                "{:.1f}",
+            ),
+        }
+        try:
+            cva = self._members_table("cva_plus", window)
+            stats["cva"] = ("CVA+", cva.iloc[:, 0], "{:.1f}")
+        except Exception:
+            pass
+        return stats
+
+    def slide_person_cards(self, entry, window):
+        """One 'player card' per member: a stat grid with ranks, plus top moments."""
+        scoring = self._scoring(entry)
+        stats = self._player_stats(window, scoring)
+        keys = [k for k in entry.get("stats", self.DEFAULT_STATS) if k in stats]
+        n_moments = int(entry.get("moments", 3))
         originals = self.data.originals_with_reactions(window)
-        cva = None
-        if entry.get("include_cva", True):
-            try:
-                cva = self._members_table("cva_plus", window)
-            except Exception:
-                cva = None
         per_person = entry.get("people", {}) or {}
-        msg_col = resolve_column(totals, "Total messages (excluding reactions)")
-        rank = totals[msg_col].rank(method="min", ascending=False)
-        rpm_col = resolve_column(received, "Reactions received per message")
+        n_members = len(self.data.members)
 
         for member in self.data.members:
             display = self.names(member)
             override = per_person.get(display, per_person.get(member, {})) or {}
             if override.get("skip"):
                 continue
-            mine = originals[originals["sender"] == member]
-            reactors = Counter(
-                r
-                for rs in mine["reactions_per_user"]
-                for r, _ in (rs or [])
-                if r != member
-            )
-            biggest_fan = self.names(reactors.most_common(1)[0][0]) if reactors else "—"
-            reacts_given = self.data.window_df(window)
-            reacts_given = reacts_given[
-                (reacts_given["sender"] == member)
-                & reacts_given["message_type"].isin(constants.REACTION_TYPES)
-            ]
-            fav = reacts_given["message_type"].value_counts()
-            fav_react = (
-                REACTION_EMOJI.get(fav.index[0], fav.index[0]) if len(fav) else "—"
-            )
-            best = mine.sort_values(
-                ["reaction_count", "time"], ascending=[False, True]
-            ).head(1)
-
-            stats = [
-                (
-                    "Messages",
-                    f"{int(totals.loc[member, msg_col]):,}  (#{int(rank[member])})",
-                ),
-                ("Reactions / message", f"{received.loc[member, rpm_col]:.2f}"),
-                ("Reactions sent", f"{int(sent.loc[member, 'Reactions sent']):,}"),
-                ("Go-to reaction", fav_react),
-                ("Biggest fan", biggest_fan),
-            ]
-            if cva is not None and member in cva.index:
-                stats.append(("CVA+", f"{cva.loc[member].iloc[0]:.1f}"))
-
             values = {"name": display}
+            title = override.get("title", entry.get("title", "{name}"))
             slide = self._base(
-                {
-                    "title": override.get("title", entry.get("title", "{name}")),
-                    "subtitle": override.get("subtitle"),
-                },
-                values,
+                {"title": title, "subtitle": override.get("subtitle")}, values
             )
-            left, right = self.deck.split(0.42)
-            paras = []
-            for label, value in stats:
-                paras.append(
-                    {
-                        "text": label,
-                        "size": 16,
-                        "color": self.theme.muted,
-                        "space_before": 10,
-                    }
-                )
-                paras.append({"text": value, "size": 28, "bold": True})
-            self.deck.text(slide, left, paras, name="Stats")
-            photo = (
-                attachment_image(best.iloc[0], self.asset_dir) if len(best) else None
-            )
-            if photo:
-                row = best.iloc[0]
-                label_h, meta_h = Inches(0.5), Inches(0.5)
-                blurb_h = (
-                    Inches(1.7) if override.get("caption", entry.get("caption")) else 0
-                )
-                self.deck.text(
-                    slide,
-                    (right[0], right[1], right[2], label_h),
-                    [{"text": "Top message", "size": 16, "color": self.theme.muted}],
-                    name="Top message",
-                )
-                img_top = right[1] + label_h
-                img_h = right[3] - label_h - meta_h - blurb_h
-                pic = self.deck.image(
-                    slide, photo, (right[0], img_top, right[2], img_h)
-                )
-                caption = (
-                    "" if is_attachment(row) else f"“{message_preview(row, 60)}”  ·  "
-                )
-                self.deck.text(
-                    slide,
-                    (right[0], pic.top + pic.height + Inches(0.05), right[2], meta_h),
-                    [
-                        {
-                            "text": f"{caption}{row['time'].strftime('%b %-d')} · "
-                            f"{row['reaction_count']} reactions",
-                            "size": 16,
-                            "color": self.theme.muted,
-                        }
-                    ],
-                    name="Top message details",
-                )
-            elif len(best):
-                row = best.iloc[0]
-                preview = message_preview(row, 150)
-                self.deck.text(
-                    slide,
-                    (right[0], right[1], right[2], Inches(3.3)),
-                    [
-                        {"text": "Top message", "size": 16, "color": self.theme.muted},
-                        {
-                            "text": preview if is_attachment(row) else f"“{preview}”",
-                            "size": 24 if len(preview) <= 90 else 20,
-                            "bold": True,
-                            "space_before": 6,
-                        },
-                        {
-                            "text": f"{row['time'].strftime('%b %-d')} · {row['reaction_count']} reactions",
-                            "size": 16,
-                            "color": self.theme.muted,
-                            "space_before": 6,
-                        },
-                    ],
-                    name="Top message",
-                )
-            blurb = override.get("caption", entry.get("caption"))
-            if blurb:
+            left, right = self.deck.split(0.46)
+
+            # stat grid: two columns, value big, "#rank" beside it
+            cols, rows = 2, -(-len(keys) // 2)
+            cell_w, cell_h = left[2] // cols, left[3] // max(rows, 1)
+            for i, key in enumerate(keys):
+                label, series, fmt = stats[key]
+                value = series.get(member, 0)
+                rank = int(series.rank(method="min", ascending=False).get(member, 0))
+                medal = MEDALS.get(rank, "")
                 self.deck.text(
                     slide,
                     (
-                        right[0],
-                        right[1] + right[3] - Inches(1.6),
-                        right[2],
-                        Inches(1.6),
+                        left[0] + (i % cols) * cell_w,
+                        left[1] + (i // cols) * cell_h,
+                        cell_w - Inches(0.15),
+                        cell_h,
                     ),
+                    [
+                        {"text": label, "size": 14, "color": self.theme.muted},
+                        {
+                            "text": fmt.format(value),
+                            "size": 26,
+                            "bold": True,
+                            "space_before": 2,
+                        },
+                        {
+                            "text": f"#{rank} of {n_members} {medal}".rstrip(),
+                            "size": 13,
+                            "color": self.theme.accent,
+                        },
+                    ],
+                    name=f"Stat: {label}",
+                )
+
+            # top moments on the right, blurb underneath
+            blurb = override.get("caption", entry.get("caption"))
+            blurb_h = Inches(1.2) if blurb else 0
+            mine = originals[originals["sender"] == member]
+            best = mine[mine["reaction_count"] > 0].sort_values(
+                ["reaction_count", "time"], ascending=[False, True]
+            )
+            best = best.head(n_moments)
+            label_h = Inches(0.45)
+            self.deck.text(
+                slide,
+                (right[0], right[1], right[2], label_h),
+                [{"text": "Top moments", "size": 14, "color": self.theme.muted}],
+                name="Top moments label",
+            )
+            area_h = right[3] - label_h - blurb_h
+            per = area_h // max(len(best), 1) if len(best) else area_h
+            moment_keys = []
+            for i, (_, row) in enumerate(best.iterrows()):
+                moment_keys.append(
+                    self._message_block(
+                        slide,
+                        row,
+                        (right[0], right[1] + label_h + i * per, right[2], per),
+                        quote_size=18 if n_moments > 1 else 24,
+                        meta_size=13,
+                        name=f"Moment {i + 1}",
+                        show_sender=False,
+                        limit=110 if n_moments > 1 else 200,
+                    )
+                )
+            if blurb:
+                self.deck.text(
+                    slide,
+                    (right[0], right[1] + right[3] - blurb_h, right[2], blurb_h),
                     [fill_template(blurb, values)],
-                    size=22,
+                    size=20,
                     anchor=MSO_ANCHOR.BOTTOM,
                     name="Blurb",
                 )
             self._notes(
                 slide,
-                {
-                    **override,
-                    "title": fill_template(
-                        override.get("title", entry.get("title", "{name}")), values
-                    ),
-                },
+                {**override, "title": fill_template(title, values)},
                 window,
+                CONTEXT_HELP + "\n".join(moment_keys) if moment_keys else "",
             )
+
+    # -------------------------------------------------------------- by year
+    def slide_by_year(self, entry, window):
+        """One stat across years: group total (columns), per person (lines) or table."""
+        first, last = entry.get("years", [2019, dt.date.today().year])
+        years = list(range(int(first), int(last) + 1))
+        function, column = entry["function"], entry["column"]
+        mode = entry.get("mode", "individual")
+        chart = entry.get("chart", "column" if mode == "group" else "line")
+        data_end = self.data.df["time"].max()
+
+        labels, per_year = [], []
+        for year in years:
+            w = Window(
+                pd.Timestamp(f"{year}-01-01"),
+                pd.Timestamp(f"{year}-12-31 23:59:59.999999"),
+            )
+            table = self._members_table(function, w)
+            col = resolve_column(table, column)
+            active = self._members_table("messages_sent", w)[
+                "Total messages (excluding reactions)"
+            ]
+            values = table[col].where(active > 0)  # blank when someone wasn't around
+            per_year.append(values)
+            partial = data_end < w.end
+            labels.append(f"{year}*" if partial else str(year))
+
+        slide = self._base(entry)
+        box = self.deck.content_box(Inches(1.9 if entry.get("subtitle") else 1.6))
+        if entry.get("caption"):
+            box = (box[0], box[1], box[2], box[3] - Inches(0.8))
+        fmt = entry.get("number_format", "General")
+        note = ""
+        if labels and labels[-1].endswith("*"):
+            note = f"* {years[-1]} so far (through {data_end.strftime('%b %-d')})."
+
+        if mode == "group":
+            totals = [float(v.sum()) for v in per_year]
+            if fmt == "General":
+                fmt = "#,##0" if max(totals, default=0) >= 100 else "0.0"
+            if chart == "line":
+                self.deck.line_chart(
+                    slide,
+                    labels,
+                    {"Total": totals},
+                    box,
+                    title=entry.get("chart_title"),
+                    legend=False,
+                    number_format=fmt,
+                )
+            else:
+                self.deck.bar_chart(
+                    slide, labels, totals, box, horizontal=False, number_format=fmt
+                )
+        else:
+            frame = pd.DataFrame(per_year, index=labels).T
+            frame = frame.reindex(self.data.members)
+            # the same stat over the whole span (a true overall share / rate,
+            # not a sum of yearly percentages)
+            span = Window(
+                pd.Timestamp(f"{years[0]}-01-01"),
+                pd.Timestamp(f"{years[-1]}-12-31 23:59:59.999999"),
+            )
+            span_table = self._members_table(function, span)
+            total_label = entry.get("total_label", "Total")
+            overall = span_table[resolve_column(span_table, column)].reindex(
+                frame.index
+            )
+            order = entry.get("sort", "overall")
+            sort_col = {"overall": total_label, "latest": labels[-1]}.get(order)
+            if order == "overall":  # best across all years first
+                frame = frame.loc[overall.sort_values(ascending=False).index]
+            elif order == "latest":
+                frame = frame.sort_values(labels[-1], ascending=False)
+            if chart == "table" and entry.get("total", True):
+                frame[total_label] = overall.reindex(frame.index)
+            frame.index = [self.names(m) for m in frame.index]
+            if entry.get("only"):
+                frame = frame.loc[[n for n in frame.index if n in entry["only"]]]
+            if chart == "table":
+                self.deck.table(
+                    slide,
+                    frame,
+                    box,
+                    highlight=sort_col if sort_col in frame.columns else None,
+                    font_size=entry.get("font_size"),
+                    formats=(
+                        {c: entry["format"] for c in frame.columns}
+                        if entry.get("format")
+                        else None
+                    ),
+                )
+            else:
+                self.deck.line_chart(
+                    slide,
+                    labels,
+                    {name: row.tolist() for name, row in frame.iterrows()},
+                    box,
+                    title=entry.get("chart_title", column),
+                    number_format=fmt,
+                )
+        self._caption(slide, entry, {})
+        self._notes(slide, entry, window, note)
+
+    # -------------------------------------------------------- conversations
+    def _scoring(self, entry) -> dict:
+        cfg = {
+            **(self.spec.get("conversation_score") or {}),
+            **(entry.get("scoring") or {}),
+        }
+        return {
+            "minutes": int(cfg.get("minutes", 60)),
+            "reaction_weight": float(cfg.get("reaction_weight", 1.0)),
+            "spread_power": float(cfg.get("spread_power", 1.0)),
+        }
+
+    def _score_note(self, scoring) -> str:
+        return (
+            "Conversation = messages with no gap longer than "
+            f"{scoring['minutes']} min. Score = (messages + "
+            f"{scoring['reaction_weight']:g} × reactions) × spread"
+            + (f"^{scoring['spread_power']:g}" if scoring["spread_power"] != 1 else "")
+            + ", where spread = effective number of people talking ÷ "
+            f"{len(self.data.members)} (equals the head count when everyone talks "
+            "equally, shrinks toward 1 when one or two people dominate)."
+        )
+
+    def slide_top_conversations(self, entry, window):
+        scoring = self._scoring(entry)
+        n = int(entry.get("n", 5))
+        convs = self.data.conversations(window, **scoring).head(n)
+        values = {}
+        if len(convs):
+            values = {"gold": self.names(convs.iloc[0]["starter"])}
+        slide = self._base(entry, values, title_default="Conversations of the Year")
+        summaries = {str(k): v for k, v in (entry.get("summaries") or {}).items()}
+        rows = []
+        for _, c in convs.iterrows():
+            summary = summaries.get(
+                c["start"].strftime("%Y-%m-%d %H:%M")
+            ) or summaries.get(c["start"].strftime("%Y-%m-%d"))
+            opener = message_preview(
+                {"text": c["opener_text"], "type": c["opener_type"]},
+                entry.get("opener_length", 44),
+                by_hand=False,
+            )
+            rows.append(
+                {
+                    "When": c["start"]
+                    .strftime("%b %-d, %-I:%M%p")
+                    .replace("AM", "am")
+                    .replace("PM", "pm"),
+                    "Started by": self.names(c["starter"]),
+                    "What happened": summary
+                    or (
+                        opener
+                        if opener.startswith(("📷", "🎥", "🎙", "📎", "🔗"))
+                        else f"“{opener}”"
+                    ),
+                    "Messages": int(c["messages"]),
+                    "People": int(c["participants"]),
+                    "Reactions": int(c["reactions"]),
+                    "Score": float(c["score"]),
+                }
+            )
+        frame = pd.DataFrame(rows).set_index("When") if rows else pd.DataFrame()
+        box = self.deck.content_box(Inches(1.7))
+        if entry.get("caption"):
+            box = (box[0], box[1], box[2], box[3] - Inches(0.8))
+        if len(frame):
+            self.deck.table(
+                slide,
+                frame,
+                box,
+                highlight="Score",
+                index_label="When",
+                widths=[0.15, 0.11, 0.38, 0.1, 0.08, 0.1, 0.08],
+                font_size=entry.get("font_size", 14),
+            )
+        self._caption(slide, entry, values)
+        transcript_dir = self._write_transcripts(convs)
+        jog = [
+            f"Full transcripts: {transcript_dir}\n"
+            "Add a line per conversation under `summaries:` in the spec, keyed by "
+            "date + start time, e.g. 2026-03-14 18:30: game 7 meltdown\n"
+        ]
+        for _, c in convs.iterrows():
+            length = c["end"] - c["start"]
+            hours, mins = divmod(int(length.total_seconds() // 60), 60)
+            msgs = self.data.conversation_messages(c["start"], c["end"])
+            lines = "\n".join(
+                f"   • {self.names(r['sender'])}: {message_preview(r, 110)} "
+                f"({r['reaction_count']} reacts)"
+                for _, r in msgs.iterrows()
+            )
+            jog.append(
+                f"{c['start'].strftime('%Y-%m-%d %-I:%M%p')} – lasted {hours}h {mins}m, "
+                f"{c['effective_participants']:.1f} effective people:\n{lines}"
+            )
+        self._notes(
+            slide,
+            entry,
+            window,
+            self._score_note(scoring) + "\n\nWhat happened:\n" + "\n".join(jog),
+            values,
+        )
+
+    def _write_transcripts(self, convs) -> str:
+        """Plain-text transcript per conversation, for writing summaries."""
+        out_dir = os.path.join(self.base_dir, "build", "conversations")
+        os.makedirs(out_dir, exist_ok=True)
+        for _, c in convs.iterrows():
+            df = self.data.originals_with_reactions(Window(c["start"], c["end"]))
+            df = df.sort_values("time")
+            lines = [
+                f"Conversation starting {c['start']:%Y-%m-%d %H:%M} · "
+                f"{int(c['messages'])} messages · {int(c['reactions'])} reactions · "
+                f"score {c['score']:.1f}",
+                f"summaries key: {c['start']:%Y-%m-%d %H:%M}",
+                "",
+            ]
+            for _, r in df.iterrows():
+                reacts = (
+                    f"  [{r['reaction_count']} reacts]" if r["reaction_count"] else ""
+                )
+                lines.append(
+                    f"{r['time']:%H:%M} {self.names(r['sender'])}: "
+                    f"{message_preview(r, 10_000, by_hand=False)}{reacts}"
+                )
+            path = os.path.join(out_dir, f"{c['start']:%Y-%m-%d_%H%M}.txt")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+        return os.path.normpath(out_dir)
+
+    def slide_conversation_starters(self, entry, window):
+        """Per person: how many conversations they started and how good they were."""
+        scoring = self._scoring(entry)
+        convs = self.data.conversations(window, **scoring)
+        g = convs.groupby("starter")["score"]
+        frame = pd.DataFrame(
+            {
+                "Started": g.size(),
+                "Mean score": g.mean(),
+                "Median score": g.median(),
+                "Best": g.max(),
+                "Total value": g.sum(),
+            }
+        ).reindex(self.data.members)
+        frame["Share of value"] = (
+            frame["Total value"] / frame["Total value"].sum() * 100
+        )
+        rank_by = resolve_column(frame, entry.get("rank_by", "Total value"))
+        frame = frame.sort_values(rank_by, ascending=False)
+        places = podium(frame[rank_by])
+        values = place_values(
+            [Placing(p.rank, self.names(p.name), p.value) for p in places]
+        )
+        frame.index = [self.names(m) for m in frame.index]
+        if entry.get("columns"):
+            frame = frame[[resolve_column(frame, c) for c in entry["columns"]]]
+        slide = self._base(entry, values, title_default="Conversation Starters")
+        box = self.deck.content_box(Inches(1.7))
+        if entry.get("caption"):
+            box = (box[0], box[1], box[2], box[3] - Inches(0.8))
+        self.deck.table(
+            slide,
+            frame,
+            box,
+            highlight=rank_by,
+            font_size=entry.get("font_size"),
+            formats={
+                "Started": "{:,.0f}",
+                "Mean score": "{:.1f}",
+                "Median score": "{:.1f}",
+                "Best": "{:.1f}",
+                "Total value": "{:,.0f}",
+                "Share of value": "{:.1f}%",
+                **(entry.get("formats") or {}),
+            },
+        )
+        self._caption(slide, entry, values)
+        self._notes(slide, entry, window, self._score_note(scoring), values)
 
 
 def build_report(spec_path: str, output: Optional[str] = None, **kwargs) -> str:
