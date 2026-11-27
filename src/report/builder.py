@@ -689,7 +689,7 @@ class ReportBuilder:
                     f"{int(totals.loc[member, msg_col]):,}  (#{int(rank[member])})",
                 ),
                 ("Reactions / message", f"{received.loc[member, rpm_col]:.2f}"),
-                ("Reactions sent", f"{int(sent.loc[member, 'Reaction sent']):,}"),
+                ("Reactions sent", f"{int(sent.loc[member, 'Reactions sent']):,}"),
                 ("Go-to reaction", fav_react),
                 ("Biggest fan", biggest_fan),
             ]

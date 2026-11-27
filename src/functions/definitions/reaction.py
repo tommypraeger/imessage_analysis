@@ -1,7 +1,7 @@
 from src.functions import Function
 from src.utils import constants, helpers
 
-reactions_messages_category = "Reaction sent"
+reactions_messages_category = "Reactions sent"
 percent_all_reactions_category = "Percent of all reactions sent"
 percent_reactions_category = "Percent of messages sent that are reactions"
 removed_reactions = "Removed reactions"

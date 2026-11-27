@@ -53,8 +53,8 @@ slides:
   - type: award
     title: Most Reactions Sent 👍
     function: reaction
-    rank_by: Reaction sent
-    columns: [Reaction sent, Percent of all reactions sent, Percent of messages sent that are reactions]
+    rank_by: Reactions sent
+    columns: [Reactions sent, Percent of all reactions sent, Percent of messages sent that are reactions]
 
   - type: award
     title: Most Reactions Received 📸
