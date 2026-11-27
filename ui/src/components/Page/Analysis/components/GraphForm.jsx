@@ -84,6 +84,8 @@ const GraphForm = () => {
           { value: "week", label: "Week" },
           { value: "month", label: "Month" },
           { value: "year", label: "Year" },
+          { value: "day_of_week", label: "Day of week" },
+          { value: "hour_of_day", label: "Hour of day" },
         ]}
       />
     </div>

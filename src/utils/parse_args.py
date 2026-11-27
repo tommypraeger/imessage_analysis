@@ -106,7 +106,7 @@ def get_analysis_args(args):
         "--graph-time-interval",
         type=str,
         required="--graph" in sys.argv,
-        choices=["day", "week", "month", "year"],
+        choices=["day", "week", "month", "year", "day_of_week", "hour_of_day"],
         help="which time interval to group the data by",
     )
 

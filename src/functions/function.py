@@ -4,6 +4,25 @@ import pandas as pd
 
 from src.utils import constants, helpers
 
+# Cyclical intervals bucket messages by a recurring slot (e.g. every Monday)
+# rather than a point on the timeline. Labels are fixed and always returned in
+# this order, even for slots with no messages.
+DAY_OF_WEEK_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+# Indexed by hour (0 = 12am) so labels can be looked up from datetime.hour
+HOUR_OF_DAY_LABELS = [f"{h % 12 or 12}{'am' if h < 12 else 'pm'}" for h in range(24)]
+# The graph axis starts at 5am instead of midnight, so the line's break between
+# the last and first hour falls in the quietest part of the night rather than
+# splitting late-night conversations across both ends of the chart.
+HOUR_OF_DAY_AXIS_START = 5
+HOUR_OF_DAY_AXIS = (
+    HOUR_OF_DAY_LABELS[HOUR_OF_DAY_AXIS_START:]
+    + HOUR_OF_DAY_LABELS[:HOUR_OF_DAY_AXIS_START]
+)  # 5am, 6am, ..., 4am
+CYCLICAL_INTERVAL_LABELS = {
+    "day_of_week": DAY_OF_WEEK_LABELS,
+    "hour_of_day": HOUR_OF_DAY_AXIS,
+}
+
 
 class Function(abc.ABC):
     @abc.abstractmethod
@@ -169,6 +188,11 @@ class Function(abc.ABC):
             tp = t.dt.strftime("%Y-%m")
         elif graph_time_interval == "year":
             tp = t.dt.strftime("%Y")
+        elif graph_time_interval == "day_of_week":
+            # pandas dayofweek: 0 = Monday
+            tp = t.dt.dayofweek.map(dict(enumerate(DAY_OF_WEEK_LABELS)))
+        elif graph_time_interval == "hour_of_day":
+            tp = t.dt.hour.map(dict(enumerate(HOUR_OF_DAY_LABELS)))
         else:
             return
         df["time_period"] = tp.astype("string")
@@ -195,6 +219,9 @@ class Function(abc.ABC):
         ]
 
     def get_time_periods(self, df, time_period_name):
+        if time_period_name in CYCLICAL_INTERVAL_LABELS:
+            return list(CYCLICAL_INTERVAL_LABELS[time_period_name])
+
         t = df["time"]
         if len(t) == 0:
             return []

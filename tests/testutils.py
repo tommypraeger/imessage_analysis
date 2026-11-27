@@ -19,7 +19,14 @@ def run_table_test(fn_class, fn_name, csv, fn_args, expected_result):
 
 
 def run_graph_test(
-    fn_class, fn_name, csv, fn_args, category, graph_individual, expected_result
+    fn_class,
+    fn_name,
+    csv,
+    fn_args,
+    category,
+    graph_individual,
+    expected_result,
+    interval="day",
 ):
     df = load_csv(fn_name, csv)
     if graph_individual:
@@ -30,7 +37,7 @@ def run_graph_test(
             fn_name,
             "graph",
             "--graph-time-interval",
-            "day",
+            interval,
             "--category",
             category,
             *fn_args,
