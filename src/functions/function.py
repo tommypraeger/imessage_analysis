@@ -177,14 +177,19 @@ class Function(abc.ABC):
         # ISO8601 labels already in desired form for all intervals
         result_dict["labels"] = time_periods
 
+        # Members arrive in set order, which varies between processes, so
+        # assign colors (and legend order) by sorted name to keep each
+        # member's color stable across invocations for the same chat.
+        names = sorted(graph_data)
+        palette = constants.GRAPH_COLORS
         result_dict["datasets"] = [
             {
                 "label": name,
                 "data": graph_data[name][category],
                 "fill": False,
-                "borderColor": constants.GRAPH_COLORS[i % len(graph_data)],
+                "borderColor": palette[i % len(palette)],
             }
-            for i, name in enumerate(graph_data)
+            for i, name in enumerate(names)
         ]
 
     def get_time_periods(self, df, time_period_name):
