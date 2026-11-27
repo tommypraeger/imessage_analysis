@@ -1,0 +1,192 @@
+# Example report spec — a full awards deck.
+#
+#   python -m src.report reports/example.yaml --open
+#   python -m src.report reports/example.yaml --csv fake_chat.csv   # try it on fake data
+#
+# Copy this to reports/local/<name>.yaml (gitignored) for your real deck.
+#
+# Every slide accepts: title, subtitle, caption, notes, skip: true,
+# and a date window override (from / to / all_time: true).
+# Captions & titles are templates: {gold} {silver} {bronze}, {eff_gold} ...,
+# {gold_value}; they're filled with whoever is winning when you build, so your
+# jokes survive re-running the numbers.
+
+report:
+  title: The 2026 Group Chat Awards
+  subtitle: aka Group Chat Wrapped
+  byline: Your Name, December 2026
+  output: build/example.pptx
+
+source:
+  name: Group Chat     # chat name as saved in the app's contacts
+  group: true
+  # csv: path/to/messages.csv   # alternatively, a CSV export
+  # exclude_members: [Someone Who Left]
+
+window:
+  from: 2026-01-01
+  to: 2026-12-31
+
+names: first            # "first", "full", or {mode: first, overrides: {Jonathan Goldberg: Jonny}}
+
+theme:
+  font: Helvetica Neue
+  accent: "2F6FDE"
+  # background: "FFFFFF"
+  # template: theme.pptx   # design masters in Keynote → File › Export To › PowerPoint
+  # layout: Blank          # which layout of the template to build on
+
+slides:
+  - type: title
+
+  - type: agenda          # auto-built from the award slides below
+    extra: [Highlights, Some other fun stuff]
+
+  # ------------------------------------------------------------- awards
+  - type: award
+    title: Most Messages 🎙
+    function: total
+    rank_by: Total messages (excluding reactions)
+    columns: [Total messages (excluding reactions), Percent of total messages]
+    caption: "{gold} sent the most."
+
+  - type: award
+    title: Most Reactions Sent 👍
+    function: reaction
+    rank_by: Reaction sent
+    columns: [Reaction sent, Percent of all reactions sent, Percent of messages sent that are reactions]
+
+  - type: award
+    title: Most Reactions Received 📸
+    function: reactions_received
+    volume: Total reactions received
+    efficiency: Reactions received per message
+    min_messages: 100
+    caption: "{eff_gold} gets the most per message."
+
+  - type: award
+    title: Starting the Conversation 🎬
+    function: conversation_starter
+    rank_by: Conversations started
+    columns: [Conversations started, Percent of conversations started]
+
+  - type: award
+    title: Participation Trophy 🏆
+    function: participation
+    rank_by: Participation rate
+    columns: [Conversations participated in, Participation rate, Participation rate (no reactions)]
+
+  - type: award
+    title: Most Loved ❤️
+    function: reactions_received
+    volume: Love reacts received
+    efficiency: Love reacts received per message
+    min_messages: 100
+
+  - type: award
+    title: Funniest 😂
+    function: reactions_received
+    volume: Laugh reacts received
+    efficiency: Laugh reacts received per message
+    min_messages: 100
+
+  - type: award
+    title: Least Disliked 😇
+    function: reactions_received
+    volume: Dislike reacts received
+    efficiency: Dislike reacts received per message
+    ascending: true       # lower is better
+    min_messages: 100
+
+  - type: award
+    title: Most Agreed With ‼️
+    function: reactions_received
+    volume: Emphasize reacts received
+    efficiency: Emphasize reacts received per message
+    min_messages: 100
+
+  - type: award
+    title: Member of the Year 👑
+    function: cva_plus
+    rank_by: CVA+ Rating
+    columns: [CVA+ Rating, Volume component, Efficiency component]
+    caption: "Congrats, {gold}."
+    notes: CVA+ = normalized blend of volume and efficiency stats.
+
+  - type: image
+    title: A message from our Member of the Year
+    path: assets/member_of_the_year.jpg   # missing file → dashed placeholder to fill in Keynote
+
+  - type: line_chart
+    title: Member of the Year over the years
+    function: cva_plus
+    category: CVA+ Rating
+    interval: year
+    individual: true
+    all_time: true
+
+  # --------------------------------------------------------- highlights
+  - type: section
+    title: Highlights
+
+  - type: top_messages
+    title: Message of the Year 🏅
+    n: 1
+
+  - type: top_messages
+    title: Funniest Messages 😂
+    n: 3
+    reaction_type: laugh
+
+  - type: top_days
+    title: Top Days of 2026
+    metric: messages
+    labels:                # fill these in after peeking at the speaker notes
+      # 2026-02-08: Super Bowl
+    caption: "See the _notes.md file for each day's most-reacted messages."
+
+  - type: top_days
+    title: Top Days of 2026 (reactions)
+    metric: reactions
+
+  - type: line_chart
+    title: Messages over the years
+    function: total
+    category: Total messages (excluding reactions)
+    interval: year
+    all_time: true
+
+  # ------------------------------------------------------- fun stuff
+  - type: section
+    title: Some other fun stuff
+
+  - type: matrix
+    title: Who Reacts to Whom
+
+  - type: scatter
+    title: Reactions Received Over Expected
+    preset: rroe
+
+  - type: scatter
+    title: Leader/Feeder vs Walker/Talker
+    preset: lfwt
+
+  - type: scatter
+    title: Word Count vs Word Length
+    args:
+      x_function: word_count
+      x_category: Average word count per message
+      y_function: word_length
+      y_category: Average letters per word
+
+  - type: person_cards
+    title: "{name}'s 2026"
+    caption: "[say something nice]"
+    people:
+      # Avery:
+      #   caption: a custom caption for this card
+      #   subtitle: 🐐
+
+  - type: text
+    title: Audience requests
+    subtitle: Anything else people want to see

@@ -19,3 +19,7 @@ images/
 # agents
 AGENTS.md
 docs
+
+# generated reports
+reports/build/
+reports/local/

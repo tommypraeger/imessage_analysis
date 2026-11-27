@@ -131,7 +131,7 @@ def build_df(args):
             df.loc[_mask, "text"] = df.loc[_mask, "attributed_body"].apply(
                 helpers.decode_message_attributedbody
             )
-    del df["attributed_body"]
+    df = df.drop(columns=["attributed_body"], errors="ignore")
 
     # Sort by date (sometimes the order gets messed up)
     # not sorting for now because

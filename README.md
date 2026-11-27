@@ -188,3 +188,19 @@ This shows how many messages are of a specific file type. The only file types th
 
 ## Acknowledgements
 [This](https://stmorse.github.io/journal/iMessage.html) was very useful in learning how to do this and I used some code from it. I would recommend checking it out if you're interested in doing something similar.
+
+## Generating a presentation (Wrapped decks)
+
+Build an editable PowerPoint deck (opens in Keynote, PowerPoint, Google Slides) from a YAML spec:
+
+```
+source venv/bin/activate
+python -m src.report reports/example.yaml --open
+```
+
+- `reports/example.yaml` documents every slide type (`award`, `table`, `line_chart`, `scatter`, `matrix`, `top_messages`, `top_days`, `person_cards`, `title`, `agenda`, `section`, `text`, `image`).
+- When a top message is a photo, `top_messages` and `person_cards` embed it (HEIC is converted with macOS `sips`). Photos offloaded to iCloud, videos and voice memos show a "(add it by hand)" label instead.
+- Put personal specs in `reports/local/` (gitignored). Output lands in `reports/build/` (gitignored).
+- Captions are templates: `{gold}`, `{silver}`, `{bronze}`, `{eff_gold}`… are filled with the current winners, so jokes survive re-running.
+- Speaker notes (data windows, memory joggers for top days) are written to `<deck>_notes.md`, because Keynote can't import python-pptx notes. Set `theme.embed_notes: true` to embed them for PowerPoint.
+- Try it without Messages access: `python tests/report/fake_chat.py fake.csv && python -m src.report reports/example.yaml --csv fake.csv`

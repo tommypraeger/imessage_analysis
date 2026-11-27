@@ -1,0 +1,438 @@
+"""Thin python-pptx layer: every element is a native, editable PowerPoint object."""
+
+from __future__ import annotations
+
+import math
+import os
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+import pandas as pd
+from pptx import Presentation
+from pptx.chart.data import CategoryChartData
+from pptx.dml.color import RGBColor
+from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION, XL_MARKER_STYLE
+from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
+from pptx.oxml.ns import qn
+from pptx.util import Emu, Inches, Pt
+
+SLIDE_W = Inches(13.333)
+SLIDE_H = Inches(7.5)
+MARGIN = Inches(0.6)
+
+DEFAULT_CHART_COLORS = [
+    "2F6FDE",
+    "E8743B",
+    "19A979",
+    "D64550",
+    "945ECF",
+    "13A4B4",
+    "C9A227",
+    "6C8893",
+    "EE6868",
+    "525DF4",
+]
+
+
+def rgb(hex_str: str) -> RGBColor:
+    return RGBColor.from_string(str(hex_str).lstrip("#").upper())
+
+
+@dataclass
+class Theme:
+    font: str = "Helvetica Neue"
+    title_size: int = 44
+    subtitle_size: int = 24
+    body_size: int = 26
+    table_size: int = 16
+    background: str = "FFFFFF"
+    text: str = "111111"
+    muted: str = "6B7280"
+    accent: str = "2F6FDE"
+    table_header: str = "F3F4F6"
+    chart_colors: List[str] = field(default_factory=lambda: list(DEFAULT_CHART_COLORS))
+    template: Optional[str] = None  # a .pptx/.potx exported from Keynote/PowerPoint
+    layout: Optional[str] = None  # layout name inside the template to build on
+    # Keynote can't import python-pptx speaker notes, so notes go to a sidecar
+    # <deck>_notes.md by default. Set true to also embed them (PowerPoint/Google Slides).
+    embed_notes: bool = False
+
+    @classmethod
+    def from_spec(cls, spec: dict | None, base_dir: str = ".") -> "Theme":
+        spec = dict(spec or {})
+        if spec.get("template"):
+            spec["template"] = os.path.join(base_dir, spec["template"])
+        known = {k: v for k, v in spec.items() if k in cls.__dataclass_fields__}
+        return cls(**known)
+
+
+Box = Tuple[Emu, Emu, Emu, Emu]  # left, top, width, height
+
+
+class Deck:
+    def __init__(self, theme: Theme):
+        self.theme = theme
+        self.prs = Presentation(theme.template) if theme.template else Presentation()
+        if not theme.template:
+            self.prs.slide_width, self.prs.slide_height = SLIDE_W, SLIDE_H
+        self.width = self.prs.slide_width
+        self.height = self.prs.slide_height
+        self._layout = self._pick_layout()
+        self.notes_log: List[Tuple[int, str, str]] = []  # (slide number, title, notes)
+
+    # ------------------------------------------------------------------ slides
+    def _pick_layout(self):
+        layouts = list(self.prs.slide_layouts)
+        if self.theme.layout:
+            for layout in layouts:
+                if layout.name.lower() == self.theme.layout.lower():
+                    return layout
+            raise ValueError(f"Layout '{self.theme.layout}' not found in template")
+        for layout in layouts:
+            if layout.name.lower() == "blank":
+                return layout
+        return layouts[min(6, len(layouts) - 1)]
+
+    def new_slide(self):
+        slide = self.prs.slides.add_slide(self._layout)
+        # drop placeholders so every element is ours (and stays editable)
+        for ph in list(slide.placeholders):
+            ph._element.getparent().remove(ph._element)
+        if not self.theme.template:
+            fill = slide.background.fill
+            fill.solid()
+            fill.fore_color.rgb = rgb(self.theme.background)
+        return slide
+
+    def save(self, path: str) -> Optional[str]:
+        """Save the deck; returns the sidecar notes path if any notes were written."""
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+        self.prs.save(path)
+        if not self.notes_log:
+            return None
+        notes_path = os.path.splitext(path)[0] + "_notes.md"
+        with open(notes_path, "w", encoding="utf-8") as fh:
+            fh.write(f"# Speaker notes for {os.path.basename(path)}\n")
+            for num, title, text in self.notes_log:
+                fh.write(f"\n## Slide {num}: {title}\n\n{text}\n")
+        return notes_path
+
+    # ------------------------------------------------------------------ geometry
+    def content_box(self, top: Emu = Inches(1.7)) -> Box:
+        return (MARGIN, top, self.width - 2 * MARGIN, self.height - top - Inches(0.5))
+
+    def split(self, left_ratio: float = 0.32, top: Emu = Inches(1.7), gap=Inches(0.4)):
+        left, top_, width, height = self.content_box(top)
+        lw = int(width * left_ratio)
+        return (left, top_, lw, height), (
+            left + lw + gap,
+            top_,
+            width - lw - gap,
+            height,
+        )
+
+    # ------------------------------------------------------------------ text
+    def text(
+        self,
+        slide,
+        box: Box,
+        paragraphs: Sequence,
+        size: Optional[int] = None,
+        color: Optional[str] = None,
+        bold: bool = False,
+        align=PP_ALIGN.LEFT,
+        anchor=MSO_ANCHOR.TOP,
+        name: Optional[str] = None,
+    ):
+        """paragraphs: list of str or dicts {text, size, bold, color, level, space_before}."""
+        shape = slide.shapes.add_textbox(*box)
+        if name:
+            shape.name = name
+        tf = shape.text_frame
+        tf.word_wrap = True
+        tf.vertical_anchor = anchor
+        tf.margin_left = tf.margin_right = Inches(0.05)
+        first = True
+        for para in paragraphs:
+            if isinstance(para, str):
+                para = {"text": para}
+            p = tf.paragraphs[0] if first else tf.add_paragraph()
+            first = False
+            p.alignment = align
+            p.level = para.get("level", 0)
+            if para.get("space_before") is not None:
+                p.space_before = Pt(para["space_before"])
+            run = p.add_run()
+            run.text = str(para.get("text", ""))
+            f = run.font
+            f.name = self.theme.font
+            f.size = Pt(para.get("size", size or self.theme.body_size))
+            f.bold = para.get("bold", bold)
+            f.italic = para.get("italic", False)
+            f.color.rgb = rgb(para.get("color", color or self.theme.text))
+        return shape
+
+    def title(
+        self, slide, title: str, subtitle: Optional[str] = None, align=PP_ALIGN.LEFT
+    ):
+        paras = [{"text": title, "size": self.theme.title_size, "bold": True}]
+        if subtitle:
+            paras.append(
+                {
+                    "text": subtitle,
+                    "size": self.theme.subtitle_size,
+                    "bold": True,
+                    "color": self.theme.text,
+                }
+            )
+        return self.text(
+            slide,
+            (MARGIN, Inches(0.45), self.width - 2 * MARGIN, Inches(1.3)),
+            paras,
+            align=align,
+            name="Title",
+        )
+
+    def notes(self, slide, text: str, title: str = ""):
+        if not text:
+            return
+        num = list(self.prs.slides).index(slide) + 1
+        self.notes_log.append((num, title, text))
+        if self.theme.embed_notes:
+            slide.notes_slide.notes_text_frame.text = text
+
+    # ------------------------------------------------------------------ table
+    def table(
+        self,
+        slide,
+        df: pd.DataFrame,
+        box: Box,
+        highlight: Optional[str] = None,
+        index_label: Optional[str] = "Names",
+        font_size: Optional[int] = None,
+    ):
+        data = df.reset_index() if index_label else df
+        if index_label and data.columns[0] != index_label:
+            data = data.rename(columns={data.columns[0]: index_label})
+        rows, cols = len(data) + 1, len(data.columns)
+        left, top, width, height = box
+        row_h = Inches(0.5)
+        height = min(height, row_h * rows)
+        gshape = slide.shapes.add_table(rows, cols, left, top, width, height)
+        gshape.name = "Data table"
+        tbl = gshape.table
+        size = Pt(font_size or self.theme.table_size)
+        first_w = int(width * (0.26 if cols > 2 else 0.5))
+        tbl.columns[0].width = first_w
+        for c in range(1, cols):
+            tbl.columns[c].width = int((width - first_w) / (cols - 1))
+
+        def style(cell, text, bold=False, fill=None, align=PP_ALIGN.LEFT, color=None):
+            cell.text = text
+            cell.margin_left = cell.margin_right = Inches(0.08)
+            cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            if fill:
+                cell.fill.solid()
+                cell.fill.fore_color.rgb = rgb(fill)
+            else:
+                cell.fill.background()
+            p = cell.text_frame.paragraphs[0]
+            p.alignment = align
+            for run in p.runs:
+                run.font.size = size
+                run.font.bold = bold
+                run.font.name = self.theme.font
+                run.font.color.rgb = rgb(color or self.theme.text)
+
+        for c, col in enumerate(data.columns):
+            label = f"{col} ▼" if col == highlight else str(col)
+            style(
+                tbl.cell(0, c),
+                label,
+                bold=True,
+                fill=self.theme.table_header,
+                align=PP_ALIGN.LEFT if c == 0 else PP_ALIGN.RIGHT,
+            )
+        formatters = {col: column_formatter(data[col]) for col in data.columns}
+        for r, (_, row) in enumerate(data.iterrows(), start=1):
+            for c, col in enumerate(data.columns):
+                style(
+                    tbl.cell(r, c),
+                    formatters[col](row[col]),
+                    bold=(col == highlight),
+                    align=PP_ALIGN.LEFT if c == 0 else PP_ALIGN.RIGHT,
+                )
+        return gshape
+
+    # ------------------------------------------------------------------ charts
+    def line_chart(
+        self,
+        slide,
+        labels: List[str],
+        series: Dict[str, List[float]],
+        box: Box,
+        title: Optional[str] = None,
+        legend: Optional[bool] = None,
+        number_format: str = "General",
+    ):
+        cd = CategoryChartData()
+        cd.categories = labels
+        for name, values in series.items():
+            cd.add_series(name, [None if v is None or _isnan(v) else v for v in values])
+        gframe = slide.shapes.add_chart(XL_CHART_TYPE.LINE, *box, cd)
+        chart = gframe.chart
+        chart.font.name = self.theme.font
+        chart.font.size = Pt(11)
+        show_legend = legend if legend is not None else len(series) > 1
+        chart.has_legend = show_legend
+        if show_legend:
+            chart.legend.position = XL_LEGEND_POSITION.BOTTOM
+            chart.legend.include_in_layout = False
+        if title:
+            chart.has_title = True
+            chart.chart_title.text_frame.text = title
+            chart.chart_title.text_frame.paragraphs[0].runs[0].font.size = Pt(14)
+        else:
+            chart.has_title = False
+        if number_format == "General":
+            peak = max(
+                (
+                    abs(v)
+                    for vals in series.values()
+                    for v in vals
+                    if v is not None and not _isnan(v)
+                ),
+                default=0,
+            )
+            number_format = "#,##0" if peak >= 100 else "General"
+        chart.value_axis.tick_labels.number_format = number_format
+        chart.value_axis.tick_labels.number_format_is_linked = False
+        chart.value_axis.has_major_gridlines = True
+        chart.value_axis.major_gridlines.format.line.color.rgb = rgb("E5E7EB")
+        dense = len(labels) > 40
+        if len(labels) > 14:  # show ~12 evenly spaced category labels
+            skip = str(max(1, len(labels) // 12))
+            cat_ax = chart.category_axis._element
+            anchor = cat_ax.find(qn("c:noMultiLvlLbl"))  # schema order matters
+            for tag in ("c:tickLblSkip", "c:tickMarkSkip"):
+                el = cat_ax.makeelement(qn(tag), {"val": skip})
+                if anchor is not None:
+                    anchor.addprevious(el)
+                else:
+                    cat_ax.append(el)
+        for i, plot_series in enumerate(chart.plots[0].series):
+            plot_series.smooth = False
+            line = plot_series.format.line
+            line.color.rgb = rgb(
+                self.theme.chart_colors[i % len(self.theme.chart_colors)]
+            )
+            line.width = Pt(1.25 if dense else 2.25)
+            if dense:
+                plot_series.marker.style = XL_MARKER_STYLE.NONE
+        return gframe
+
+    def bar_chart(
+        self, slide, labels, values, box, horizontal=True, number_format="General"
+    ):
+        cd = CategoryChartData()
+        cd.categories = labels
+        cd.add_series("Value", values)
+        kind = (
+            XL_CHART_TYPE.BAR_CLUSTERED
+            if horizontal
+            else XL_CHART_TYPE.COLUMN_CLUSTERED
+        )
+        gframe = slide.shapes.add_chart(kind, *box, cd)
+        chart = gframe.chart
+        chart.has_legend = False
+        chart.font.name = self.theme.font
+        chart.font.size = Pt(12)
+        plot = chart.plots[0]
+        plot.gap_width = 60
+        plot.has_data_labels = True
+        plot.data_labels.number_format = number_format
+        plot.data_labels.number_format_is_linked = False
+        fill = plot.series[0].format.fill
+        fill.solid()
+        fill.fore_color.rgb = rgb(self.theme.accent)
+        if horizontal:
+            chart.category_axis.reverse_order = True
+        chart.value_axis.visible = False
+        chart.value_axis.has_major_gridlines = False
+        return gframe
+
+    # ------------------------------------------------------------------ images
+    def image(self, slide, path: str, box: Box):
+        from PIL import Image
+
+        left, top, width, height = box
+        with Image.open(path) as im:
+            iw, ih = im.size
+        scale = min(width / iw, height / ih)
+        w, h = int(iw * scale), int(ih * scale)
+        return slide.shapes.add_picture(
+            path, left + (width - w) // 2, top + (height - h) // 2, w, h
+        )
+
+    def placeholder(self, slide, box: Box, label: str):
+        """Dashed box reminding you to drop something in by hand."""
+        from pptx.enum.dml import MSO_LINE_DASH_STYLE
+        from pptx.enum.shapes import MSO_SHAPE
+
+        shape = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, *box)
+        shape.fill.background()
+        shape.line.color.rgb = rgb(self.theme.muted)
+        shape.line.dash_style = MSO_LINE_DASH_STYLE.DASH
+        tf = shape.text_frame
+        tf.text = label
+        run = tf.paragraphs[0].runs[0]
+        run.font.color.rgb = rgb(self.theme.muted)
+        run.font.size = Pt(18)
+        run.font.name = self.theme.font
+        tf.paragraphs[0].alignment = PP_ALIGN.CENTER
+        return shape
+
+
+def _isnan(v) -> bool:
+    try:
+        return math.isnan(float(v))
+    except (TypeError, ValueError):
+        return False
+
+
+def column_formatter(col: pd.Series):
+    """Same number of decimals for every float in a column."""
+    values = [v.item() if hasattr(v, "item") else v for v in col]
+    floats = [v for v in values if isinstance(v, float) and not math.isnan(v)]
+    if not floats or all(f.is_integer() for f in floats):
+        return fmt_value
+    peak = max(abs(f) for f in floats)
+    decimals = 1 if peak >= 100 else 2 if peak >= 10 else 3 if peak >= 1 else 4
+
+    def fmt(v):
+        v = v.item() if hasattr(v, "item") else v
+        if isinstance(v, float) and not math.isnan(v):
+            return f"{v:,.{decimals}f}"
+        return fmt_value(v)
+
+    return fmt
+
+
+def fmt_value(v) -> str:
+    if hasattr(v, "item") and not isinstance(v, (str, bytes)):
+        v = v.item()  # numpy scalar -> python
+    if v is None or (isinstance(v, float) and math.isnan(v)):
+        return ""
+    if isinstance(v, bool):
+        return str(v)
+    if isinstance(v, int):
+        return f"{v:,}"
+    if isinstance(v, float):
+        if v.is_integer() and abs(v) >= 10:
+            return f"{int(v):,}"
+        if abs(v) >= 100:
+            return f"{v:,.1f}"
+        if abs(v) >= 1:
+            return f"{v:.2f}"
+        return f"{v:.4f}" if v else "0"
+    return str(v)

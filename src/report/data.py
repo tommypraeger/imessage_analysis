@@ -1,0 +1,318 @@
+"""Data access for report generation.
+
+Loads a chat's messages once, then runs the existing analysis Function classes
+in-process (no Flask round trip) for any date window a slide asks for.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import io
+import os
+import shutil
+import sqlite3
+import subprocess
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional
+
+import pandas as pd
+
+from src import functions
+from src.actions.analysis import analysis
+from src.actions.analysis.scatter import run_scatter
+from src.utils import constants, helpers
+from src.utils.parse_args import get_analysis_args
+
+
+def to_timestamp(value, end_of_day: bool = False) -> Optional[pd.Timestamp]:
+    """Accept a YAML date, datetime, or 'YYYY-MM-DD' string."""
+    if value is None or value == "":
+        return None
+    ts = pd.Timestamp(value)
+    if end_of_day and ts == ts.normalize():
+        ts = ts + pd.Timedelta(days=1) - pd.Timedelta(microseconds=1)
+    return ts
+
+
+def _argdate(ts: Optional[pd.Timestamp]) -> Optional[str]:
+    return ts.strftime("%Y-%m-%d") if ts is not None else None
+
+
+@dataclass
+class Window:
+    start: Optional[pd.Timestamp] = None
+    end: Optional[pd.Timestamp] = None
+
+    @classmethod
+    def from_spec(cls, spec: dict, default: "Window | None" = None) -> "Window":
+        default = default or cls()
+        start = spec.get("from", spec.get("from_date"))
+        end = spec.get("to", spec.get("to_date"))
+        # "all_time: true" clears the report-level window
+        if spec.get("all_time"):
+            return cls()
+        return cls(
+            to_timestamp(start) if start is not None else default.start,
+            to_timestamp(end, end_of_day=True) if end is not None else default.end,
+        )
+
+    def label(self) -> str:
+        fmt = "%b %-d, %Y"
+        if self.start is None and self.end is None:
+            return "All time"
+        start = self.start.strftime(fmt) if self.start is not None else "the beginning"
+        end = self.end.strftime(fmt) if self.end is not None else "now"
+        return f"{start} – {end}"
+
+
+@dataclass
+class ChatData:
+    """All messages for one chat plus helpers to run analyses over date windows."""
+
+    df: pd.DataFrame
+    members: List[str]
+    source_args: List[str] = field(default_factory=list)
+    _cache: Dict[tuple, object] = field(default_factory=dict)
+
+    # ------------------------------------------------------------------ loading
+    @classmethod
+    def load(cls, source: dict) -> "ChatData":
+        """source: {name: Group Chat, group: true} or {csv: path/to/messages.csv}."""
+        if source.get("csv"):
+            base = ["--csv", "--csv-file-path", str(source["csv"])]
+        else:
+            base = ["--name", str(source["name"])]
+            if source.get("group", True):
+                base.append("--group")
+        args = get_analysis_args(["--function", "total", "--table"] + base)
+        try:
+            df = analysis.build_df(args)
+        except sqlite3.OperationalError as exc:
+            raise SystemExit(
+                f"Couldn't open the Messages database ({exc}).\n"
+                "The app running this command needs Full Disk Access: run it from a "
+                "terminal that has it (System Settings › Privacy & Security › "
+                "Full Disk Access), or pass --csv <export.csv>."
+            ) from exc
+        df = cls._normalize_message_types(df)
+        if "reaction_to" in df.columns:
+            # CSVs read with keep_default_na=False hold "" for "not a reaction"
+            df["reaction_to"] = df["reaction_to"].replace("", pd.NA)
+        members = analysis.get_chat_members(df, args)
+        exclude = set(source.get("exclude_members", []) or [])
+        members = sorted(m for m in members if m not in exclude)
+        return cls(df=df.reset_index(drop=True), members=members, source_args=base)
+
+    @staticmethod
+    def _normalize_message_types(df: pd.DataFrame) -> pd.DataFrame:
+        if "message_type" not in df.columns:
+            df["message_type"] = "text"
+            return df
+        # SQL / exported CSVs hold ints (2000 == love); fixtures may already hold strings
+        mapped = df["message_type"].map(constants.MESSAGE_TYPES)
+        df["message_type"] = mapped.fillna(df["message_type"].astype("string"))
+        df["message_type"] = df["message_type"].fillna("").astype(str)
+        df.loc[df["message_type"].isin(["", "nan", "<NA>"]), "message_type"] = "text"
+        return df
+
+    # ------------------------------------------------------------------ windows
+    def window_df(self, window: Window) -> pd.DataFrame:
+        df = self.df
+        if window.start is not None:
+            df = df[df["time"] >= window.start]
+        if window.end is not None:
+            df = df[df["time"] <= window.end]
+        return df.copy()
+
+    def _args(self, function: str, output: List[str], window: Window, extra: dict):
+        argv = ["--function", function] + output + list(self.source_args)
+        if window.start is not None:
+            argv += ["--from-date", _argdate(window.start)]
+        if window.end is not None:
+            argv += ["--to-date", _argdate(window.end)]
+        for key, val in (extra or {}).items():
+            flag = f"--{key.replace('_', '-')}"
+            if val is True:
+                argv.append(flag)
+            elif val is False or val is None:
+                continue
+            else:
+                argv += [flag, str(val)]
+        return get_analysis_args(argv)
+
+    # ------------------------------------------------------------------ runners
+    def table(
+        self, function: str, window: Window, args: dict | None = None
+    ) -> pd.DataFrame:
+        """Run a Function in table mode; returns one row per member, indexed by name."""
+        key = (
+            "table",
+            function,
+            window.start,
+            window.end,
+            tuple(sorted((args or {}).items())),
+        )
+        if key not in self._cache:
+            fn = functions.get_function_class_by_name(function)
+            parsed = self._args(function, ["--table"], window, args)
+            result, _ = fn.run(self.window_df(window), parsed, self.members)
+            if "tableData" in result:
+                raise ValueError(f"{function} returns a matrix; use a 'matrix' slide")
+            self._cache[key] = pd.DataFrame(result).set_index("Names")
+        return self._cache[key].copy()
+
+    def graph(
+        self,
+        function: str,
+        category: str,
+        window: Window,
+        interval: str = "month",
+        individual: bool = False,
+        args: dict | None = None,
+    ) -> dict:
+        fn = functions.get_function_class_by_name(function)
+        output = ["--graph", "--category", category, "--graph-time-interval", interval]
+        if individual:
+            output.append("--graph-individual")
+        parsed = self._args(function, output, window, args)
+        result, _ = fn.run(self.window_df(window), parsed, self.members)
+        return result
+
+    def matrix(self, function: str, window: Window, args: dict | None = None) -> dict:
+        fn = functions.get_function_class_by_name(function)
+        parsed = self._args(function, ["--table"], window, args)
+        result, _ = fn.run(self.window_df(window), parsed, self.members)
+        return result["tableData"]
+
+    def scatter_image(
+        self, window: Window, args: dict, out_dir: str, rename=None
+    ) -> str:
+        """Render a scatter via the existing matplotlib pipeline; returns a copied PNG path.
+
+        rename: optional callable mapping member names to display names for point labels.
+        """
+        parsed = self._args("total", ["--scatter"], window, args)
+        df, members = self.window_df(window), list(self.members)
+        if rename is not None:
+            df["sender"] = df["sender"].map(
+                lambda n: rename(n) if isinstance(n, str) else n
+            )
+            members = [rename(m) for m in members]
+        with contextlib.redirect_stdout(io.StringIO()):  # hush "removing old image"
+            result = run_scatter(df, parsed, members)
+        if "errorMessage" in result:
+            raise ValueError(result["errorMessage"])
+        src = result["imagePath"].lstrip("/")
+        os.makedirs(out_dir, exist_ok=True)
+        dest = os.path.join(out_dir, os.path.basename(src))
+        shutil.copyfile(src, dest)
+        return dest
+
+    # ------------------------------------------------------- report-only metrics
+    def originals_with_reactions(self, window: Window) -> pd.DataFrame:
+        key = ("originals", window.start, window.end)
+        if key not in self._cache:
+            df = self.window_df(window)
+            # reactions that land in the window should count even if the
+            # original message is older, so enrich using the full history
+            enriched = helpers.add_reactions_for_each_message(self.df.copy())
+            enriched = enriched[enriched["guid"].isin(df["guid"])]
+            enriched = enriched[~enriched["message_type"].isin(["sticker"])]
+            self._cache[key] = enriched
+        return self._cache[key].copy()
+
+    def top_messages(
+        self, window: Window, n: int = 5, reaction_type: str | None = None
+    ) -> pd.DataFrame:
+        df = self.originals_with_reactions(window)
+        if reaction_type:
+            df["score"] = df["reactions_per_user"].apply(
+                lambda rs: sum(1 for _, t in (rs or []) if t == reaction_type)
+            )
+        else:
+            df["score"] = df["reaction_count"]
+        df = df[df["score"] > 0]
+        return df.sort_values(["score", "time"], ascending=[False, True]).head(n)
+
+    def daily_counts(self, window: Window, metric: str = "messages") -> pd.Series:
+        df = self.window_df(window)
+        is_reaction = df["message_type"].isin(constants.REACTION_TYPES)
+        df = df[is_reaction] if metric == "reactions" else df[~is_reaction]
+        counts = df.groupby(df["time"].dt.normalize()).size()
+        if window.start is not None or window.end is not None or len(counts):
+            start = (
+                window.start.normalize()
+                if window.start is not None
+                else counts.index.min()
+            )
+            end = (
+                window.end.normalize() if window.end is not None else counts.index.max()
+            )
+            end = min(end, self.df["time"].max().normalize())
+            counts = counts.reindex(pd.date_range(start, end, freq="D"), fill_value=0)
+        return counts
+
+    def messages_on(self, day: dt.date, window: Window, n: int = 5) -> pd.DataFrame:
+        day_ts = pd.Timestamp(day).normalize()
+        df = self.originals_with_reactions(window)
+        df = df[df["time"].dt.normalize() == day_ts]
+        return df.sort_values("reaction_count", ascending=False).head(n)
+
+
+ATTACHMENT_LABELS = {
+    "image": "📷 a photo",
+    "video": "🎥 a video",
+    "audio": "🎙 a voice memo",
+}
+
+
+def is_attachment(row) -> bool:
+    text = row.get("text")
+    return not isinstance(text, str) or not text.replace("\ufffc", "").strip()
+
+
+def message_preview(row, limit: int = 220, by_hand: bool = True) -> str:
+    if is_attachment(row):
+        kind = str(row.get("type") or "")
+        return ATTACHMENT_LABELS.get(kind.split("/")[0], "📎 an attachment") + (
+            " (add it by hand)" if by_hand else ""
+        )
+    text = row.get("text").replace("\ufffc", "").strip()
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+# Formats python-pptx/PIL place directly; everything else (HEIC, TIFF...) goes via sips
+_PLACEABLE = {".jpg", ".jpeg", ".png", ".gif", ".bmp"}
+
+
+def attachment_image(row, out_dir: str, max_px: int = 1600) -> Optional[str]:
+    """Copy a message's photo into out_dir as a deck-friendly image.
+
+    Returns None when the message has no image, the file isn't on this Mac
+    (e.g. offloaded to iCloud), or it can't be converted.
+    """
+    kind = str(row.get("type") or "")
+    src = row.get("attachment_path")
+    if not kind.startswith("image/") or not isinstance(src, str) or not src:
+        return None
+    src = os.path.expanduser(src)
+    if not os.path.isfile(src):
+        return None
+    os.makedirs(out_dir, exist_ok=True)
+    stem = f"msg_{row.get('guid') or os.path.splitext(os.path.basename(src))[0]}"
+    ext = os.path.splitext(src)[1].lower()
+    try:
+        if ext in _PLACEABLE:
+            dest = os.path.join(out_dir, stem + ext)
+            shutil.copyfile(src, dest)
+            return dest
+        dest = os.path.join(out_dir, stem + ".jpg")
+        subprocess.run(
+            ["sips", "-s", "format", "jpeg", "-Z", str(max_px), src, "--out", dest],
+            check=True,
+            capture_output=True,
+        )
+        return dest
+    except (OSError, subprocess.CalledProcessError):
+        return None

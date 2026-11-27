@@ -85,7 +85,8 @@ def get_df(name, group, *, conn):
                m.associated_message_guid AS reaction_to,
                m.associated_message_type AS message_type,
                m.attributedBody AS attributed_body,
-               att.mime_type AS type
+               att.mime_type AS type,
+               att.filename AS attachment_path
         FROM message m
         INNER JOIN chat_message_join cmj
             ON cmj.message_id = m.ROWID AND cmj.chat_id IN ({placeholders})
@@ -119,6 +120,7 @@ def get_df(name, group, *, conn):
         "message_type",
         "attributed_body",
         "type",
+        "attachment_path",
     ]
     df = df[cols]
     return df
