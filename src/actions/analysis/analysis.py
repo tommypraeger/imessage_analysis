@@ -122,6 +122,9 @@ def build_df(args):
     # Remove duplicate messages (happens with links sometimes)
     df = df.drop_duplicates(subset=["text", "sender", "time"])
 
+    # Drop reactions that were later removed or replaced by another tapback
+    df = helpers.drop_superseded_reactions(df)
+
     # Some messages show as null text even if they really do have text
     # See comment on helper function for more
     # Only decode attributed body where text is missing

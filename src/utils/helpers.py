@@ -232,6 +232,41 @@ def reaction_part(series):
     return part.mask(s.str.startswith("bp:", na=False), "balloon")
 
 
+def drop_superseded_reactions(df):
+    """Drop reaction rows that a later reaction event on the same target replaced.
+
+    Messages keeps every tapback event: removing a reaction adds a "removed …" row
+    (3000-series) without deleting the original, and changing a reaction (e.g. like →
+    emphasize) adds a second reaction row. A person has at most one reaction per
+    message part, so per (sender, reaction_to) — reaction_to includes the part prefix,
+    so reactions on an image and its caption stay separate — only the latest event
+    stands. An earlier reaction row is dropped; the latest is kept only if it's a
+    reaction (not a removal). "removed …" rows are always kept so they can still be
+    counted on their own.
+
+    Accepts raw integer message types (from SQL) or their string names.
+    """
+    if not {"message_type", "reaction_to", "sender", "time"}.issubset(df.columns):
+        return df
+    mt = df["message_type"]
+    if pd.api.types.is_numeric_dtype(mt):
+        mt = mt.map(constants.MESSAGE_TYPES)
+    mt = mt.astype("string")
+    is_add = mt.isin(constants.REACTION_TYPES)
+    is_event = (is_add | mt.str.startswith("removed", na=False)) & df[
+        "reaction_to"
+    ].notna()
+    if not is_event.any():
+        return df
+
+    events = df.loc[is_event, ["sender", "reaction_to", "time"]]
+    # Stable sort keeps source order (ROWID) for events with identical timestamps
+    events = events.sort_values("time", kind="stable")
+    latest = events.groupby(["sender", "reaction_to"], dropna=False).tail(1).index
+    superseded = is_add & is_event & ~df.index.isin(latest)
+    return df[~superseded]
+
+
 def add_reactions_for_each_message(df):
     """
     Given a DataFrame of messages + reactions, return only the original (non-reaction)
