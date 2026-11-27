@@ -1,9 +1,9 @@
 import pytest
 
 from src.functions.definitions.solo_conversations import (
-    SoloConversations,
     SOLO_COUNT_CATEGORY,
     SOLO_PERCENT_CATEGORY,
+    SoloConversations,
 )
 from tests.testutils import format_param, run_table_test
 

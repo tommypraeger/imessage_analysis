@@ -1,8 +1,7 @@
 import numpy as np
 
 from src.functions import Function
-from src.utils import helpers, constants
-
+from src.utils import constants, helpers
 
 CORRELATION_CATEGORY = "Participation correlation"
 

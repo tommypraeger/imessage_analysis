@@ -1,4 +1,5 @@
 import pytest
+
 from src.functions.definitions.all_caps import (
     AllCaps,
     all_caps_category,

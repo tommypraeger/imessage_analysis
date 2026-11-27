@@ -1,10 +1,11 @@
 import pytest
+
 from src.functions.definitions.participation import (
     Participation,
     conversations_participated_in_category,
+    conversations_participated_in_no_reactions_category,
     participation_rate_category,
     participation_rate_no_reactions_category,
-    conversations_participated_in_no_reactions_category,
 )
 from tests.testutils import *
 

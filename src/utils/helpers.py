@@ -5,7 +5,6 @@ import string
 import traceback
 
 import pandas as pd
-
 from typedstream.stream import TypedStreamReader
 
 from src.utils import constants, sql

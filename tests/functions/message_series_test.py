@@ -1,12 +1,12 @@
 import pytest
+
 from src.functions.definitions.message_series import (
     MessageSeries,
-    message_series_category,
     average_messages_category,
+    message_series_category,
     percent_series_category,
 )
 from tests.testutils import *
-
 
 TABLE_CASES = [
     (

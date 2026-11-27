@@ -1,4 +1,5 @@
 import pytest
+
 from src.functions.definitions.word_length import (
     WordLength,
     average_word_length_category,

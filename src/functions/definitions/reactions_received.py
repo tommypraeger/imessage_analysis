@@ -1,7 +1,7 @@
 from collections import defaultdict
 
 from src.functions import Function
-from src.utils import helpers, constants
+from src.utils import constants, helpers
 
 total_messages_sent_category = "Total messages sent"
 total_reactions_received_category = "Total reactions received"

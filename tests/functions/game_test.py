@@ -1,10 +1,11 @@
 import pytest
+
 from src.functions.definitions.game import (
     Game,
-    games_category,
-    percent_games_category,
     game_starts_category,
+    games_category,
     percent_game_starts_category,
+    percent_games_category,
 )
 from tests.testutils import *
 

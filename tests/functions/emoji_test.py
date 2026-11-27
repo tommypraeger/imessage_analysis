@@ -1,4 +1,5 @@
 import pytest
+
 from src.functions.definitions.emoji import (
     Emoji,
     emoji_category,

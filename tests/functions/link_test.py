@@ -1,4 +1,5 @@
 import pytest
+
 from src.functions.definitions.link import Link, links_category, percent_links_category
 from tests.testutils import *
 

@@ -4,7 +4,7 @@ from typing import Dict, List, Tuple
 import pandas as pd
 
 from src import functions
-from src.utils import helpers, constants
+from src.utils import constants, helpers
 from src.utils.graph_utils import generate_scatter_image
 
 

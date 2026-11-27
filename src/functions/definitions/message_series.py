@@ -1,6 +1,5 @@
 from src.functions import Function
-from src.utils import helpers, constants
-
+from src.utils import constants, helpers
 
 message_series_category = "Total number of message series"
 average_messages_category = "Average messages per series"

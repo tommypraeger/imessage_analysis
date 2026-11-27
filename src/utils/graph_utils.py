@@ -1,18 +1,17 @@
-import os
 import glob
 import math
-from datetime import datetime
-from typing import Iterable, List, Tuple, Optional, Dict
+import os
 import textwrap
+from datetime import datetime
+from typing import Dict, Iterable, List, Optional, Tuple
 
-import numpy as np
 import matplotlib
+import numpy as np
 
 # Use non-interactive backend suitable for servers/CLI
 matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
 import matplotlib.patheffects as path_effects  # noqa: E402
-
+import matplotlib.pyplot as plt  # noqa: E402
 
 IMAGES_DIR = os.path.join("images")
 

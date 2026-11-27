@@ -1,5 +1,5 @@
 from src.functions import Function
-from src.utils import helpers, constants
+from src.utils import constants, helpers
 
 links_category = "Messages that are links"
 percent_links_category = "Percent of messages that are links"

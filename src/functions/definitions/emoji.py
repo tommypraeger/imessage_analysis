@@ -1,6 +1,7 @@
-from src.functions import Function
-from src.utils import helpers, constants
 import emoji as emoji_lib
+
+from src.functions import Function
+from src.utils import constants, helpers
 
 emoji_category = "Messages that contain emoji"
 percent_emoji_category = "Percent of messages that contain emoji"

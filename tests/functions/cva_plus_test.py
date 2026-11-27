@@ -1,10 +1,10 @@
 import pytest
 
 from src.functions.definitions.cva_plus import (
-    CVAPlus,
     CVA_PLUS_CATEGORY,
-    VOLUME_COMPONENT_CATEGORY,
     EFFICIENCY_COMPONENT_CATEGORY,
+    VOLUME_COMPONENT_CATEGORY,
+    CVAPlus,
 )
 from tests.testutils import format_param, run_table_test
 

@@ -1,15 +1,16 @@
 import json
 from sqlite3 import OperationalError
+
 from src.actions.analysis import analysis, get_categories, get_chat_years
 from src.actions.contacts import (
     add_contact,
-    edit_contact,
     delete_contact,
+    edit_contact,
     get_all_chat_names,
     get_all_phone_numbers,
 )
 from src.actions.misc import get_user_data
-from src.utils import parse_args, helpers
+from src.utils import helpers, parse_args
 
 
 def main(action, args):

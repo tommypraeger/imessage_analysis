@@ -1,7 +1,7 @@
 import math
 
 from src.functions import Function
-from src.utils import helpers, constants
+from src.utils import constants, helpers
 
 average_word_count_category = "Average word count per message"
 total_word_count_category = "Total word count"

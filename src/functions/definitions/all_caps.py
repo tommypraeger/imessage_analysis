@@ -1,6 +1,7 @@
+import pandas as pd
+
 from src.functions import Function
 from src.utils import helpers
-import pandas as pd
 
 all_caps_category = "Messages in all caps"
 percent_all_caps_category = "Percent of messages that are in all caps"

@@ -1,5 +1,5 @@
 from src.functions import Function
-from src.utils import helpers, constants
+from src.utils import constants, helpers
 
 conversations_participated_in_category = "Conversations participated in"
 conversations_participated_in_no_reactions_category = (

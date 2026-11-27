@@ -1,8 +1,9 @@
 import pytest
+
 from src.functions.definitions.tweet import (
     Tweet,
-    tweets_category,
     percent_tweets_category,
+    tweets_category,
 )
 from tests.testutils import *
 

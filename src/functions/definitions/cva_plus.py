@@ -11,7 +11,7 @@ from src.functions.definitions.word_count import (
     add_word_count_columns,
     total_word_count_by_sender,
 )
-from src.utils import helpers, constants
+from src.utils import constants, helpers
 
 CVA_PLUS_CATEGORY = "CVA+ Rating"
 VOLUME_COMPONENT_CATEGORY = "Volume component"

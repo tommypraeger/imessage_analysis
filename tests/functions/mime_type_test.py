@@ -1,8 +1,9 @@
 import pytest
+
 from src.functions.definitions.mime_type import (
     MimeType,
-    type_category,
     percent_type_category,
+    type_category,
 )
 from tests.testutils import *
 

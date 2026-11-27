@@ -1,10 +1,11 @@
 import json
 import os
 import traceback
-from flask import Flask
-from flask import send_from_directory
-from flask_restful import Resource, Api, reqparse
+
+from flask import Flask, send_from_directory
 from flask_cors import CORS
+from flask_restful import Api, Resource, reqparse
+
 import src
 
 application = Flask(__name__)

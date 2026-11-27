@@ -1,4 +1,5 @@
 import pytest
+
 from src.functions.definitions.conversation_starter import (
     ConversationStarter,
     conversations_started_category,

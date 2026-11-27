@@ -3,7 +3,7 @@ import re
 
 from src.functions import Function
 from src.functions.definitions.word_count import add_word_count_columns
-from src.utils import helpers, constants
+from src.utils import constants, helpers
 
 average_word_length_category = "Average letters per word"
 

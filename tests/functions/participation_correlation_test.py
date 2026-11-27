@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from src.functions.definitions.participation_correlation import ParticipationCorrelation
-from tests.testutils import get_chat_members, get_analysis_args, load_csv
+from tests.testutils import get_analysis_args, get_chat_members, load_csv
 
 
 def _parse_html_table(html: str) -> pd.DataFrame:

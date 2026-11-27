@@ -4,8 +4,8 @@ import os
 import pandas as pd
 
 from src import functions
-from src.utils import constants, helpers, sql
 from src.actions.analysis.scatter import run_scatter as run_scatter_action
+from src.utils import constants, helpers, sql
 
 
 def main(args):

@@ -1,8 +1,9 @@
 import pytest
+
 from src.functions.definitions.phrase import (
     Phrase,
-    phrase_category,
     percent_phrase_category,
+    phrase_category,
 )
 from tests.testutils import *
 

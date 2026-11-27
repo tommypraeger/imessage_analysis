@@ -1,4 +1,5 @@
 import pytest
+
 from src.functions.definitions.word_count import (
     WordCount,
     average_word_count_category,

@@ -1,8 +1,9 @@
 import pytest
+
 from src.functions.definitions.messages_sent import (
     MessagesSent,
-    total_messages_category,
     percent_total_messages_category,
+    total_messages_category,
 )
 from tests.testutils import *
 

@@ -1,5 +1,5 @@
 from src.functions import Function
-from src.utils import helpers, constants
+from src.utils import constants, helpers
 
 conversations_started_category = "Conversations started"
 percent_started_category = "Percent of conversations started"
