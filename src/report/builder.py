@@ -555,7 +555,7 @@ class ReportBuilder:
 
     THUMB_W = Inches(1.4)  # thumbnail column in message lists
     THUMB_GAP = Inches(0.25)
-    PHOTO_MIN_H = Inches(1.1)
+    PHOTO_MIN_H = Inches(0.95)
 
     def _message_parts(
         self,
@@ -1312,6 +1312,11 @@ class ReportBuilder:
         slide = self._base(entry, values, title_default="Conversations of the Year")
         summaries = {str(k): v for k, v in (entry.get("summaries") or {}).items()}
         rows = []
+        when_fmt = (
+            "%b %-d, %Y"
+            if len(convs) and convs["start"].dt.year.nunique() > 1
+            else "%b %-d, %-I:%M%p"
+        )
         for _, c in convs.iterrows():
             summary = summaries.get(
                 c["start"].strftime("%Y-%m-%d %H:%M")
@@ -1324,7 +1329,7 @@ class ReportBuilder:
             rows.append(
                 {
                     "When": c["start"]
-                    .strftime("%b %-d, %-I:%M%p")
+                    .strftime(when_fmt)
                     .replace("AM", "am")
                     .replace("PM", "pm"),
                     "Started by": self.names(c["starter"]),
@@ -1371,7 +1376,8 @@ class ReportBuilder:
                 for _, r in msgs.iterrows()
             )
             jog.append(
-                f"{c['start'].strftime('%Y-%m-%d %-I:%M%p')} – lasted {hours}h {mins}m, "
+                f"{c['start'].strftime('%Y-%m-%d %H:%M')} "
+                f"({c['start'].strftime('%-I:%M%p').lower()}) – lasted {hours}h {mins}m, "
                 f"{c['effective_participants']:.1f} effective people:\n{lines}"
             )
         self._notes(
