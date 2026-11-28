@@ -60,8 +60,17 @@ def test_example_spec_builds_every_slide(chat_data, tmp_path):
         if s.shapes and s.shapes[0].has_text_frame
     ]
     assert not any(t.startswith("⚠️") for t in titles), titles
-    expected = len(spec["slides"]) - 1 + len(chat_data.members)  # person_cards expands
-    assert len(prs.slides) == expected
+    # person_cards expands to one slide per member; long message lists may
+    # continue onto extra slides (subtitled "#6–10" etc.)
+    expected = len(spec["slides"]) - 1 + len(chat_data.members)
+    continued = sum(
+        1
+        for s in prs.slides
+        if s.shapes[0].has_text_frame
+        and "\n#" in s.shapes[0].text_frame.text
+        and not s.shapes[0].text_frame.text.split("\n#")[1].startswith("1–")
+    )
+    assert len(prs.slides) == expected + continued
     # Keynote can't import python-pptx notes: they must live in the sidecar file
     assert not any(s.has_notes_slide for s in prs.slides)
     assert (tmp_path / "deck_notes.md").exists()
@@ -244,3 +253,50 @@ def test_habits_shares_are_percentages(chat_data, tmp_path):
         for s in Presentation(str(tmp_path / "habits.pptx")).slides
     ]
     assert not any(t.startswith("⚠️") for t in titles)
+
+
+def test_top_messages_start_and_variety(chat_data):
+    window = Window.from_spec({})
+    top5 = chat_data.top_messages(window, n=5)
+    rest = chat_data.top_messages(window, n=4, start=2)
+    assert list(rest["guid"]) == list(top5["guid"].iloc[1:])
+    assert list(rest["rank"]) == [2, 3, 4, 5]
+
+    varied = chat_data.top_messages(window, n=10, rank_by="variety")
+    kinds = varied["reactions_per_user"].apply(lambda rs: len({t for _, t in rs}))
+    assert kinds.is_monotonic_decreasing
+
+
+def test_long_lists_continue_instead_of_cutting(chat_data, tmp_path):
+    window = Window.from_spec({})
+    spec = {
+        "slides": [{"type": "top_messages", "title": "Top", "n": 10, "per_slide": 4}]
+    }
+    out = tmp_path / "list.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    slides = list(Presentation(str(out)).slides)
+    assert len(slides) == 3  # 4 + 4 + 2
+    shown = [
+        sh.text_frame.text
+        for s in slides
+        for sh in s.shapes
+        if sh.name.startswith("Message")
+    ]
+    assert len(shown) == 10
+    # full text, never "…"-trimmed, when it fits
+    top = chat_data.top_messages(window, n=10)
+    for text, (_, row) in zip(shown, top.iterrows()):
+        if not row["text"].startswith("http"):  # links show as "🔗 … link"
+            assert row["text"].strip() in text
+
+
+def test_paginate_balances_slides():
+    from src.report.builder import paginate
+
+    items = [(i, None, h) for i, h in enumerate([2, 2, 3, 2, 2, 2, 1])]
+    pages = paginate(items, height=6, gap=0, per_slide=5)
+    loads = [sum(h for _, _, h in p) for p in pages]
+    assert len(pages) == 3  # minimum possible
+    assert [i for p in pages for i, _, _ in p] == list(range(7))  # order kept
+    assert min(len(p) for p in pages) > 1  # no single straggler
+    assert max(loads) <= 6

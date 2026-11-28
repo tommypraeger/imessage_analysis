@@ -170,6 +170,8 @@ class Deck:
             f.bold = para.get("bold", bold)
             f.italic = para.get("italic", False)
             f.color.rgb = rgb(para.get("color", color or self.theme.text))
+            if para.get("link"):
+                run.hyperlink.address = para["link"]
         return shape
 
     def title(

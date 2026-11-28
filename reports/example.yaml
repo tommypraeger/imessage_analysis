@@ -147,6 +147,18 @@ slides:
     n: 1
 
   - type: top_messages
+    title: Rounding out the top 5
+    start: 2               # rank to start from
+    n: 4
+
+  - type: top_messages
+    title: Most Varied Reactions
+    all_time: true
+    rank_by: variety       # most different reaction types (default: reactions)
+    n: 10
+    per_slide: 5           # long lists continue on extra slides, nothing is cut
+
+  - type: top_messages
     title: Funniest Messages 😂
     n: 3
     reaction_type: laugh

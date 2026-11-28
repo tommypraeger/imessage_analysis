@@ -225,17 +225,35 @@ class ChatData:
         return self._cache[key].copy()
 
     def top_messages(
-        self, window: Window, n: int = 5, reaction_type: str | None = None
+        self,
+        window: Window,
+        n: int = 5,
+        reaction_type: str | None = None,
+        rank_by: str = "reactions",
+        start: int = 1,
     ) -> pd.DataFrame:
+        """Most-reacted messages, ranked #start .. #start+n-1.
+
+        rank_by: "reactions" (total), or "variety" (number of different
+        reaction types, ties broken by total reactions).
+        """
         df = self.originals_with_reactions(window)
         if reaction_type:
             df["score"] = df["reactions_per_user"].apply(
                 lambda rs: sum(1 for _, t in (rs or []) if t == reaction_type)
             )
+        elif rank_by == "variety":
+            df["score"] = df["reactions_per_user"].apply(
+                lambda rs: len({t for _, t in (rs or [])})
+            )
         else:
             df["score"] = df["reaction_count"]
         df = df[df["score"] > 0]
-        return df.sort_values(["score", "time"], ascending=[False, True]).head(n)
+        df = df.sort_values(
+            ["score", "reaction_count", "time"], ascending=[False, False, True]
+        )
+        df["rank"] = range(1, len(df) + 1)
+        return df.iloc[start - 1 : start - 1 + n]
 
     def daily_counts(self, window: Window, metric: str = "messages") -> pd.Series:
         df = self.window_df(window)
@@ -328,6 +346,19 @@ class ChatData:
         out = out.sort_values(["score", "start"], ascending=[False, True])
         self._cache[key] = out
         return out.copy()
+
+    def link_preview(self, row) -> Optional[dict]:
+        """iMessage's saved link preview for a message: title, summary, url.
+
+        Read from chat.db's payload_data on demand (CSV sources have none).
+        For a tweet, title is "Name (@handle)" and summary is the tweet text.
+        """
+        guid = row.get("guid")
+        if not guid or self.source_args[:1] == ["--csv"]:
+            return None
+        if ("link", guid) not in self._cache:
+            self._cache[("link", guid)] = _read_link_preview(guid)
+        return self._cache[("link", guid)]
 
     def conversation_messages(self, conv_start, conv_end, n: int = 5) -> pd.DataFrame:
         """Most-reacted messages inside one conversation's time span."""
@@ -437,3 +468,52 @@ def attachment_image(row, out_dir: str, max_px: int = 1600) -> Optional[str]:
         return dest
     except (OSError, subprocess.CalledProcessError):
         return None
+
+
+def _read_link_preview(guid: str) -> Optional[dict]:
+    import plistlib
+
+    from src.utils import sql
+
+    try:
+        with sql._connect() as conn:
+            found = conn.execute(
+                "SELECT payload_data FROM message WHERE guid = ?", (guid,)
+            ).fetchone()
+    except sqlite3.Error:
+        return None
+    if not found or not found[0]:
+        return None
+    try:
+        objs = plistlib.loads(found[0])["$objects"]
+    except Exception:
+        return None
+
+    def resolve(v):
+        v = objs[v.data] if isinstance(v, plistlib.UID) else v
+        if isinstance(v, dict) and "NS.relative" in v:  # NSURL
+            v = resolve(v["NS.relative"])
+        return v if isinstance(v, str) else None
+
+    for o in objs:
+        if (
+            isinstance(o, dict)
+            and ("title" in o or "summary" in o)
+            and ("URL" in o or "originalURL" in o)
+        ):
+            title = resolve(o.get("title")) or ""
+            summary = resolve(o.get("summary")) or ""
+            url = resolve(o.get("URL")) or resolve(o.get("originalURL"))
+            # "Name (@handle)\n1.2K likes · 3 replies" -> "Name (@handle)"
+            title = title.split("\n")[0].strip()
+            title = re.sub(r" on (X|Twitter)$", "", title)
+            summary = re.sub(r"\s*https://t\.co/\S+", "", summary).strip()
+            if len(summary) > 1 and summary[0] in '“"' and summary[-1] in '”"':
+                summary = summary[1:-1].strip()  # old tweets come pre-quoted
+            return {
+                "title": title,
+                "summary": summary,
+                "url": url,
+                "site": resolve(o.get("siteName")),
+            }
+    return None

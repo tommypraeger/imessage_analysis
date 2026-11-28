@@ -146,6 +146,7 @@ class ReportBuilder:
         self.deck = Deck(self.theme)
         self.data = data or ChatData.load(self._resolve_source(spec.get("source", {})))
         self.asset_dir = os.path.join(base_dir, "build", "assets")
+        self._photos: Dict[str, Optional[str]] = {}
         self.context = {str(k): str(v) for k, v in (spec.get("context") or {}).items()}
         self.renderers: Dict[str, Callable] = {
             "title": self.slide_title,
@@ -546,45 +547,50 @@ class ReportBuilder:
         self._notes(slide, entry, window)
 
     # ------------------------------------------------------------- highlights
-    def _message_block(
+    def _photo(self, row) -> Optional[str]:
+        key = row.get("guid")
+        if key not in self._photos:
+            self._photos[key] = attachment_image(row, self.asset_dir)
+        return self._photos[key]
+
+    THUMB_W = Inches(1.4)  # thumbnail column in message lists
+    THUMB_GAP = Inches(0.25)
+    PHOTO_MIN_H = Inches(1.1)
+
+    def _message_parts(
         self,
-        slide,
         row,
-        box,
         quote_size=22,
         meta_size=16,
         big=False,
-        name="Message",
         show_sender=True,
-        limit=220,
-    ):
-        """One message: quote (or its photo) plus sender, date and reactions."""
+        limit=100_000,
+        rank: Optional[int] = None,
+        with_year: bool = False,
+    ) -> dict:
+        """Paragraphs for one message: quote, details line, optional context."""
         counts = Counter(t for _, t in (row["reactions_per_user"] or []))
         reacts = "  ".join(
             f"{REACTION_EMOJI.get(t, t)} {c}" for t, c in counts.most_common()
         )
-        when = row["time"].strftime("%b %-d")
-        left, top, width, height = box
-        photo = attachment_image(row, self.asset_dir)
-        if photo:
-            # photo on the left (half the slide when big), text beside it
-            img_w = int(width * 0.5) if big else int(height * 1.4)
-            self.deck.image(
-                slide,
-                photo,
-                (left, top + Inches(0.05), img_w, height - Inches(0.1)),
-            )
-            gap = Inches(0.3)
-            left, width = left + img_w + gap, width - img_w - gap
-            quote_size = min(quote_size, 32)
-        if photo and not big:
-            limit = min(limit, 60)  # caption sits beside a thumbnail
+        when = row["time"].strftime("%b %-d, %Y" if with_year else "%b %-d")
+        photo = self._photo(row)
         quote = message_preview(row, limit, by_hand=not photo)
-        if not is_attachment(row) and not quote.startswith("🔗"):
+        link = None
+        if quote.startswith("🔗"):
+            link = self.data.link_preview(row) or {}
+            url = link.get("url") or str(row.get("text") or "").strip()
+            if link.get("summary"):
+                who = link.get("title") or link.get("site") or quote[2:]
+                quote = f"🔗 {who}: “{link['summary']}”"
+            link["url"] = url
+        elif not is_attachment(row):
             quote = f"“{quote}”"
         meta = f"{when}   ·   {reacts}"
         if show_sender:
             meta = f"— {self.names(row['sender'])}, {meta}"
+        if rank is not None:
+            meta = f"#{rank}  {meta}"
         key = row["time"].strftime("%Y-%m-%d %H:%M")
         paras = [
             {"text": quote, "size": quote_size, "bold": True},
@@ -595,6 +601,18 @@ class ReportBuilder:
                 "space_before": 12 if big else 4,
             },
         ]
+        if link and link.get("url"):
+            short = re.sub(r"^https?://(www\.)?", "", link["url"])
+            paras.insert(
+                1,
+                {
+                    "text": short if len(short) <= 70 else short[:69] + "…",
+                    "size": max(meta_size - 2, 10),
+                    "color": self.theme.accent,
+                    "link": link["url"],
+                    "space_before": 2,
+                },
+            )
         context = self.context.get(key)
         if context:
             paras.append(
@@ -603,59 +621,230 @@ class ReportBuilder:
                     "size": meta_size + (2 if big else 1),
                     "italic": True,
                     "color": self.theme.accent,
-                    "space_before": 8 if big else 2,
+                    "space_before": 8 if big else 3,
                 }
             )
+        preview = message_preview(row, 50, by_hand=False)
+        note = f"   {key}: {self.names(row['sender'])}: {preview}" + (
+            f"  → {context}" if context else ""
+        )
+        if link and link.get("url"):
+            note += f"\n      {link['url']}"
+        return {"paras": paras, "photo": photo, "note": note}
+
+    @staticmethod
+    def _text_height(paras, width) -> int:
+        """Rough height (EMU) of wrapped paragraphs in a box `width` wide."""
+        total_pt = 0.0
+        width_pt = max(width / 12700 - 8, 36)  # EMU -> pt, minus box margins
+        for p in paras:
+            size = p.get("size", 18)
+            # avg glyph width for Helvetica-like fonts, measured from Keynote
+            char_w = size * (0.5 if p.get("bold") else 0.46)
+            per_line = max(int(width_pt / char_w * 0.94), 8)  # word-wrap slack
+            lines = sum(
+                max(1, -(-len(part) // per_line))
+                for part in str(p.get("text", "")).split("\n")
+            )
+            total_pt += lines * size * 1.2 + p.get("space_before", 0)
+        return int((total_pt + 8) * 12700)
+
+    def _message_height(self, parts, width, thumb_col=False, big=False) -> int:
+        text_w = width
+        if (parts["photo"] or thumb_col) and not big:
+            text_w -= self.THUMB_W + self.THUMB_GAP
+        h = self._text_height(parts["paras"], text_w)
+        if parts["photo"] and not big:
+            h = max(h, self.PHOTO_MIN_H)
+        return h
+
+    def _draw_message(self, slide, parts, box, big=False, thumb_col=False, name=""):
+        left, top, width, height = box
+        photo = parts["photo"]
+        if photo or (thumb_col and not big):
+            img_w = int(width * 0.5) if big else self.THUMB_W
+            if photo:
+                img_h = height - Inches(0.1) if big else min(height, Inches(1.6))
+                self.deck.image(
+                    slide, photo, (left, top + Inches(0.05), img_w, img_h - Inches(0.1))
+                )
+            gap = Inches(0.4) if big else self.THUMB_GAP
+            left, width = left + img_w + gap, width - img_w - gap
         self.deck.text(
             slide,
             (left, top, width, height),
-            paras,
+            parts["paras"],
             anchor=MSO_ANCHOR.MIDDLE if big else MSO_ANCHOR.TOP,
             name=name,
         )
-        preview = message_preview(row, 50, by_hand=False)
-        return f"   {key}: {self.names(row['sender'])}: {preview}" + (
-            f"  → {context}" if context else ""
-        )
+
+    def _fit_messages(self, rows, width, area_h, sizes, meta_size, thumb_col, **kw):
+        """Fit whole messages into area_h, shrinking only the ones that need it.
+
+        Every message starts at sizes[0]; while they don't fit, the tallest
+        one steps down a size. Text is never trimmed. Returns (parts, heights).
+        """
+        gap = Inches(0.15)
+        avail = area_h - gap * (len(rows) - 1)
+        level = [0] * len(rows)
+
+        ranks = kw.pop("ranks", None)
+
+        def measure(i):
+            extra = dict(kw)
+            if ranks is not None:
+                extra["rank"] = ranks[i]
+            part = self._message_parts(
+                rows[i],
+                quote_size=sizes[level[i]],
+                meta_size=meta_size,
+                **extra,
+            )
+            return part, self._message_height(part, width, thumb_col)
+
+        parts, heights = map(list, zip(*(measure(i) for i in range(len(rows)))))
+
+        def shrinkable(i):
+            # a photo sets a floor height; shrinking its caption saves nothing
+            return level[i] < len(sizes) - 1 and not (
+                parts[i]["photo"] and heights[i] <= self.PHOTO_MIN_H
+            )
+
+        while sum(heights) > avail:
+            order = sorted(range(len(rows)), key=lambda i: -heights[i])
+            i = next((i for i in order if shrinkable(i)), None)
+            if i is None:  # everything at the smallest size: let it be
+                break
+            level[i] += 1
+            parts[i], heights[i] = measure(i)
+        return parts, heights
 
     def slide_top_messages(self, entry, window):
         n = int(entry.get("n", 3))
+        start = int(entry.get("start", 1))
         rtype = entry.get("reaction_type")
-        top = self.data.top_messages(window, n, rtype)
+        rank_by = entry.get("rank_by", "reactions")
+        top = self.data.top_messages(window, n, rtype, rank_by=rank_by, start=start)
         values = {}
         if len(top):
             values = {"gold": self.names(top.iloc[0]["sender"])}
-        slide = self._base(entry, values, title_default="Top Messages of the Year")
-        left, top_, width, height = self.deck.content_box(Inches(1.7))
+        how = {
+            "variety": "Ranked by number of different reaction types "
+            "(ties: total reactions)"
+        }.get(rank_by, "Ranked by total reactions")
+        how += (f" of type '{rtype}'" if rtype else "") + ".\n\n" + CONTEXT_HELP
+
+        if n == 1 or len(top) <= 1:  # the big single-message slide
+            slide = self._base(entry, values, title_default="Message of the Year")
+            left, top_, width, height = self.deck.content_box(Inches(1.7))
+            if entry.get("caption"):
+                height -= Inches(0.9)
+            notes = []
+            for _, row in top.iterrows():
+                parts = self._message_parts(row, quote_size=40, meta_size=22, big=True)
+                if not parts["photo"]:
+                    size = 40
+                    while (
+                        size > 24 and self._text_height(parts["paras"], width) > height
+                    ):
+                        size -= 4
+                        parts = self._message_parts(
+                            row, quote_size=size, meta_size=22, big=True
+                        )
+                self._draw_message(
+                    slide,
+                    parts,
+                    (left, top_, width, height),
+                    big=True,
+                    name="Message 1",
+                )
+                notes.append(parts["note"])
+            self._caption(slide, entry, values)
+            self._notes(slide, entry, window, how + "\n".join(notes), values)
+            return
+
+        # lists: measure every message, then fill slides top to bottom and
+        # continue on another slide instead of cutting text
+        span_years = top["time"].dt.year.nunique() > 1
+        numbered = entry.get("numbered", True)
+        thumb_col = any(self._photo(r) for _, r in top.iterrows())
+        quote_size = int(entry.get("font_size", 18))
+        meta_size = 14
+        top_y = Inches(1.9 if entry.get("subtitle") or len(top) > 1 else 1.7)
+        left, top_, width, height = self.deck.content_box(top_y)
         if entry.get("caption"):
             height -= Inches(0.9)
-        per = height / max(n, 1)
-        quote_size = 40 if n == 1 else 22 if n <= 3 else 18
-        keys = []
-        for i, (_, row) in enumerate(top.iterrows()):
-            keys.append(
-                self._message_block(
-                    slide,
-                    row,
-                    (left, int(top_ + i * per), width, int(per)),
-                    quote_size=quote_size,
-                    meta_size=22 if n == 1 else 16,
-                    big=n == 1,
-                    name=f"Message {i + 1}",
-                )
+        per_slide = int(entry.get("per_slide", 5))
+        gap = Inches(0.12)
+        kw = dict(rank=None, with_year=span_years)
+        items = []
+        for _, row in top.iterrows():
+            kw["rank"] = int(row["rank"]) if numbered else None
+            # one message may take at most ~half a slide: shrink, then trim
+            parts, heights = self._fit_messages(
+                [row],
+                width,
+                int(height * float(entry.get("max_share", 0.55))),
+                [quote_size, 16, 14, 13, 12, 11, 10, 9],
+                meta_size,
+                thumb_col,
+                **kw,
             )
-        self._caption(slide, entry, values)
-        self._notes(
-            slide,
-            entry,
-            window,
-            "Ranked by total reactions"
-            + (f" of type '{rtype}'" if rtype else "")
-            + ".\n\n"
-            + CONTEXT_HELP
-            + "\n".join(keys),
-            values,
-        )
+            items.append((row, parts[0], heights[0]))
+        pages = paginate(items, height, gap, per_slide)
+        # now that each slide's messages are known, size them for the whole
+        # slide (a long message may grow back if its slide has room)
+        for p_i, page in enumerate(pages):
+            rows = [row for row, _, _ in page]
+            parts, heights = self._fit_messages(
+                rows,
+                width,
+                height - (len(rows) - 1) * (gap - Inches(0.15)),
+                [quote_size, 16, 14, 13, 12, 11, 10, 9],
+                meta_size,
+                thumb_col,
+                rank=None,
+                with_year=span_years,
+                ranks=[int(r["rank"]) if numbered else None for r in rows],
+            )
+            pages[p_i] = list(zip(rows, parts, heights))
+
+        for i, page in enumerate(pages):
+            ranks = [int(r["rank"]) for r, _, _ in page]
+            label = f"#{ranks[0]}–{ranks[-1]}" if len(ranks) > 1 else f"#{ranks[0]}"
+            sub = entry.get("subtitle")
+            page_entry = {
+                **entry,
+                "subtitle": (
+                    (f"{sub} · {label}" if sub else label) if len(pages) > 1 else sub
+                ),
+            }
+            slide = self._base(page_entry, values, title_default="Top Messages")
+            # spread leftover space between messages so pages don't look top-heavy
+            total = sum(h for _, _, h in page)
+            spare = max(height - total, 0)
+            step_gap = (
+                min(spare / max(len(page) - 1, 1), Inches(0.6)) if len(page) > 1 else 0
+            )
+            y = top_
+            for row, parts, h in page:
+                self._draw_message(
+                    slide,
+                    parts,
+                    (left, int(y), width, int(h)),
+                    thumb_col=thumb_col,
+                    name=f"Message {row['rank']}",
+                )
+                y += h + step_gap
+            if i == 0:
+                self._caption(slide, entry, values)
+            self._notes(
+                slide,
+                page_entry,
+                window,
+                how + "\n".join(p["note"] for _, p, _ in page),
+                values,
+            )
 
     def slide_top_days(self, entry, window):
         metric = entry.get("metric", "messages")
@@ -851,8 +1040,16 @@ class ReportBuilder:
                 )
 
             # top moments on the right, blurb underneath
-            blurb = override.get("caption", entry.get("caption"))
-            blurb_h = Inches(1.2) if blurb else 0
+            blurb = fill_template(override.get("caption", entry.get("caption")), values)
+            blurb_h = (
+                min(
+                    self._text_height([{"text": blurb, "size": 20}], right[2]),
+                    Inches(1.6),
+                )
+                + Inches(0.15)
+                if blurb
+                else 0
+            )
             mine = originals[originals["sender"] == member]
             best = mine[mine["reaction_count"] > 0].sort_values(
                 ["reaction_count", "time"], ascending=[False, True]
@@ -866,26 +1063,37 @@ class ReportBuilder:
                 name="Top moments label",
             )
             area_h = right[3] - label_h - blurb_h
-            per = area_h // max(len(best), 1) if len(best) else area_h
-            moment_keys = []
-            for i, (_, row) in enumerate(best.iterrows()):
-                moment_keys.append(
-                    self._message_block(
-                        slide,
-                        row,
-                        (right[0], right[1] + label_h + i * per, right[2], per),
-                        quote_size=18 if n_moments > 1 else 24,
-                        meta_size=13,
-                        name=f"Moment {i + 1}",
-                        show_sender=False,
-                        limit=110 if n_moments > 1 else 200,
-                    )
+            rows = [r for _, r in best.iterrows()]
+            thumb_col = any(self._photo(r) for r in rows)
+            parts, heights = self._fit_messages(
+                rows,
+                right[2],
+                area_h,
+                [18, 16, 15, 14, 13, 12, 11, 10, 9],
+                12,
+                thumb_col,
+                show_sender=False,
+            )
+            spare = max(area_h - sum(heights), 0)
+            gap = (
+                min(spare / max(len(rows) - 1, 1), Inches(0.5)) if len(rows) > 1 else 0
+            )
+            y = right[1] + label_h
+            for i, (part, h) in enumerate(zip(parts, heights)):
+                self._draw_message(
+                    slide,
+                    part,
+                    (right[0], int(y), right[2], int(h)),
+                    thumb_col=thumb_col,
+                    name=f"Moment {i + 1}",
                 )
+                y += h + gap
+            moment_keys = [p["note"] for p in parts]
             if blurb:
                 self.deck.text(
                     slide,
                     (right[0], right[1] + right[3] - blurb_h, right[2], blurb_h),
-                    [fill_template(blurb, values)],
+                    [blurb],
                     size=20,
                     anchor=MSO_ANCHOR.BOTTOM,
                     name="Blurb",
@@ -1249,6 +1457,47 @@ class ReportBuilder:
         )
         self._caption(slide, entry, values)
         self._notes(slide, entry, window, self._score_note(scoring), values)
+
+
+def paginate(items, height, gap, per_slide):
+    """Split (row, parts, height) items into the fewest slides, balanced.
+
+    First finds the minimum number of slides (filling greedily), then picks
+    the split into that many slides whose fullest slide is as empty as
+    possible, so the last slide isn't left with one straggler.
+    """
+
+    def fits(chunk):
+        return len(chunk) <= per_slide and (
+            sum(h for _, _, h in chunk) + gap * (len(chunk) - 1) <= height
+            or len(chunk) == 1
+        )
+
+    def load(chunk):
+        return sum(h for _, _, h in chunk) + gap * (len(chunk) - 1)
+
+    count, used, n_in = 1, 0, 0
+    for _, _, h in items:
+        if n_in and (used + gap + h > height or n_in >= per_slide):
+            count, used, n_in = count + 1, 0, 0
+        used += (gap if n_in else 0) + h
+        n_in += 1
+
+    # best[k][i]: (max load, split) for the first i items in k slides
+    n = len(items)
+    best = {(0, 0): (0, [])}
+    for k in range(1, count + 1):
+        for i in range(1, n + 1):
+            for j in range(k - 1, i):
+                if (k - 1, j) not in best or not fits(items[j:i]):
+                    continue
+                prev_load, prev_split = best[(k - 1, j)]
+                cand = (max(prev_load, load(items[j:i])), prev_split + [(j, i)])
+                if (k, i) not in best or cand[0] < best[(k, i)][0]:
+                    best[(k, i)] = cand
+    if (count, n) not in best:  # shouldn't happen; fall back to one per slide
+        return [[it] for it in items]
+    return [items[j:i] for j, i in best[(count, n)][1]]
 
 
 def build_report(spec_path: str, output: Optional[str] = None, **kwargs) -> str:
