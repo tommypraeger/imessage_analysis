@@ -499,3 +499,26 @@ def test_dot_plot_axis_args_and_generic_phrase_column(chat_data, tmp_path):
     ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
     slide = Presentation(str(out)).slides[0]
     assert any(sh.shape_type == 13 for sh in slide.shapes)  # chart, not an error
+
+
+def test_questions_slide_grid_totals_add_up(chat_data, tmp_path):
+    from src.utils.questions import find_questions
+
+    window = Window.from_spec({"from": "2026-01-01", "to": "2026-03-31"})
+    q = find_questions(chat_data.window_df(window), chat_data.members)
+    spec = {
+        "window": {"from": "2026-01-01", "to": "2026-03-31"},
+        "slides": [{"type": "questions", "title": "Ask"}],
+    }
+    out = tmp_path / "ask.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    table = next(
+        sh.table for sh in Presentation(str(out)).slides[0].shapes if sh.has_table
+    )
+    headers = [table.cell(0, c).text for c in range(len(table.columns))]
+    last = len(table.rows) - 1
+    assert table.cell(last, 0).text == "Total"
+    total = table.cell(last, headers.index("Total ▼")).text.replace(",", "")
+    asked = table.cell(last, headers.index("Asked")).text.replace(",", "")
+    assert int(total) == q["answered_by"].notna().sum()
+    assert int(asked) == len(q)

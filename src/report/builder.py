@@ -160,6 +160,7 @@ class ReportBuilder:
             "scatter": self.slide_scatter,
             "dot_plot": self.slide_dot_plot,
             "text_reactions": self.slide_text_reactions,
+            "questions": self.slide_questions,
             "matrix": self.slide_matrix,
             "top_messages": self.slide_top_messages,
             "top_days": self.slide_top_days,
@@ -245,7 +246,12 @@ class ReportBuilder:
             Inches(0.8),
         )
         self.deck.text(
-            slide, box, [caption], size=20, color=self.theme.muted, name="Caption"
+            slide,
+            box,
+            [caption],
+            size=int(entry.get("caption_size", 20)),
+            color=self.theme.muted,
+            name="Caption",
         )
 
     def _notes(self, slide, entry, window: Window, extra: str = "", values=None):
@@ -772,6 +778,87 @@ class ReportBuilder:
             if member in by.groups:
                 sample = by.get_group(member)["text"].head(5).tolist()
                 lines.append(f"   • {m}: " + " / ".join(sample))
+        self._notes(slide, entry, window, "\n".join(lines), values)
+
+    def slide_questions(self, entry, window):
+        """Who asks questions and who answers them first: an asker × answerer
+        grid with totals, plus the method and caveats."""
+        from src.utils.questions import find_questions
+
+        members = list(self.data.members)
+        q = find_questions(
+            self.data.window_df(window),
+            members,
+            max_ahead=int(entry.get("max_ahead", 3)),
+            max_minutes=float(entry.get("max_minutes", 5)),
+        )
+        asked = q.groupby("asker").size().reindex(members).fillna(0).astype(int)
+        order = asked.sort_values(ascending=False).index.tolist()
+        answered = q.dropna(subset=["answered_by"])
+        grid = pd.crosstab(answered["asker"], answered["answered_by"]).reindex(
+            index=order, columns=order, fill_value=0
+        )
+        grid = grid.astype(float)
+        for m in order:
+            grid.loc[m, m] = float("nan")  # nobody answers themselves
+        grid["Total"] = grid.sum(axis=1)
+        grid["Asked"] = asked.reindex(order).astype(float)
+        total = grid.sum(axis=0)
+        grid.loc["Total"] = total
+        names = {m: self.names(m) for m in order}
+        grid = grid.rename(index=names, columns=names)
+        grid.index.name = entry.get("corner", "Answerer →\nAsker ↓")
+
+        rate = len(answered) / len(q) if len(q) else 0.0
+        values = {}
+        if len(q):
+            top_asker = asked.idxmax()
+            top_answerer = answered["answered_by"].value_counts().idxmax()
+            values = {
+                "asker": self.names(top_asker),
+                "answerer": self.names(top_answerer),
+                "questions": f"{len(q):,}",
+                "rate": f"{rate:.0%}",
+            }
+        slide = self._base(entry, values, title_default="Questions")
+        top_y = Inches(1.9 if entry.get("subtitle") else 1.6)
+        left, top, width, height = self.deck.content_box(top_y)
+        if entry.get("caption"):
+            height -= Inches(float(entry.get("caption_height", 0.8)))
+        cols = len(grid.columns) + 1
+        first = 0.15
+        widths = [first] + [(1 - first) / (cols - 1)] * (cols - 1)
+        self.deck.table(
+            slide,
+            grid,
+            (left, top, width, height),
+            highlight=entry.get("highlight", "Total"),
+            index_label=grid.index.name,
+            font_size=entry.get("font_size", 13),
+            widths=widths,
+            formats={c: "{:,.0f}" for c in grid.columns},
+            bold_last_row=True,
+        )
+        self._caption(slide, entry, values)
+        unanswered = len(q) - len(answered)
+        lines = [
+            f"{len(q):,} questions; {len(answered):,} answered ({rate:.0%}), "
+            f"{unanswered:,} with no answer. Rows = who asked, columns = who answered "
+            "first. Total = answered questions; Asked = all questions, answered or not.",
+            "",
+            "How questions are found: at least 2 words and either a “?” ending a "
+            "sentence, or a question-style start without one — a helper verb plus "
+            "a subject (“did anyone…”, “are we…”, “can i…”), a question word plus a "
+            "verb (“why does…”, “what happened…”), “when is/does…”, or “anyone / "
+            "wanna / any…”.",
+            f"Answer: the first inline reply from someone else; otherwise whoever "
+            f"else talks first within the next {int(entry.get('max_ahead', 3))} "
+            f"messages and {entry.get('max_minutes', 5):g} minutes.",
+            "Caveats: rhetorical questions count (“why would we root for Miami”); "
+            "the next person to talk gets credit even if they're replying to "
+            "something else; questions without a “?” that start like a statement "
+            "are missed; about 1 in 7 question-style starts isn't really a question.",
+        ]
         self._notes(slide, entry, window, "\n".join(lines), values)
 
     def slide_scatter(self, entry, window):

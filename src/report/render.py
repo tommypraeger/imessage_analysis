@@ -215,6 +215,7 @@ class Deck:
         widths: Optional[List[float]] = None,
         formats: Optional[Dict[str, str]] = None,
         links: Optional[Dict[tuple, str]] = None,
+        bold_last_row: bool = False,
     ):
         """links: {(row number from 0, column name): url} makes that cell a link."""
         data = df.reset_index() if index_label else df
@@ -249,15 +250,15 @@ class Deck:
                 cell.fill.fore_color.rgb = rgb(fill)
             else:
                 cell.fill.background()
-            p = cell.text_frame.paragraphs[0]
-            p.alignment = align
-            for run in p.runs:
-                run.font.size = size
-                run.font.bold = bold
-                run.font.name = self.theme.font
-                run.font.color.rgb = rgb(color or self.theme.text)
-                if url:
-                    run.hyperlink.address = url
+            for p in cell.text_frame.paragraphs:  # multi-line cells too
+                p.alignment = align
+                for run in p.runs:
+                    run.font.size = size
+                    run.font.bold = bold
+                    run.font.name = self.theme.font
+                    run.font.color.rgb = rgb(color or self.theme.text)
+                    if url:
+                        run.hyperlink.address = url
 
         aligns = [
             (
@@ -289,7 +290,7 @@ class Deck:
                 style(
                     tbl.cell(r, c),
                     formatters[col](row[col]),
-                    bold=(col == highlight),
+                    bold=(col == highlight) or (bold_last_row and r == len(data)),
                     align=aligns[c],
                     url=(links or {}).get((r - 1, col)),
                 )

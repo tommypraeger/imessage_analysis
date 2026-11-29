@@ -284,6 +284,16 @@ slides:
     audience: 1          # 0–1: correct for who can react to you (1 = fully)
     trend: linear        # or log (flattens out at high volume)
 
+  # Who asks questions and who answers them first (asker × answerer grid with
+  # Total row/column and an Asked column). Method and caveats are in the notes.
+  - type: questions
+    title: Ask the chat
+    subtitle: "{questions} questions, {rate} answered"
+    # max_ahead: 3       # answer = someone else within this many messages…
+    # max_minutes: 5     # …and this many minutes (or an inline reply)
+    caption: Rhetorical questions count, and the next person to talk gets credit.
+    caption_size: 14
+
   # Change over time: a faded dot per person for an earlier timeframe with an
   # arrow to where they are now. Axes can pass function options as args.
   - type: dot_plot
