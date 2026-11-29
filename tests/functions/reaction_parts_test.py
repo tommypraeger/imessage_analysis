@@ -111,3 +111,24 @@ def test_late_reaction_joins_parent_conversation(prefix):
     )
     out = helpers.compute_conversation_columns(df, minutes_threshold=60)
     assert out["conversation number"].tolist() == [1, 2, 1]
+
+
+def test_linked_non_tapback_rows_still_count_as_originals():
+    # iMessage sets associated_message_guid (reaction_to) on game moves and
+    # polls too; those are messages, and reactions on them must count.
+    game, poll, text = "GAME-1", "POLL-1", "TEXT-1"
+    df = make_df(
+        [
+            (text, "A", "text", None, "2026-01-01 12:00"),
+            (game, "B", "game", f"p:0/{text}", "2026-01-01 12:01"),
+            (poll, "B", "4000", f"p:0/{text}", "2026-01-01 12:02"),
+            ("R1", "A", "love", f"p:0/{game}", "2026-01-01 12:03"),
+            ("R2", "C", "laugh", f"p:0/{poll}", "2026-01-01 12:04"),
+            ("R3", "C", "removed love", f"p:0/{text}", "2026-01-01 12:05"),
+        ]
+    )
+    originals = helpers.add_reactions_for_each_message(df).set_index("guid")
+    assert set(originals.index) == {text, game, poll}  # tapbacks excluded
+    assert originals.loc[game, "reaction_count"] == 1
+    assert originals.loc[poll, "reaction_count"] == 1
+    assert originals.loc[text, "reaction_count"] == 0

@@ -316,8 +316,14 @@ def add_reactions_for_each_message(df):
         for guid, g in with_part.groupby("reaction_to")
     }
 
-    # Keep only original messages (not reactions) and enrich them with the aggregations
-    originals_df = df[df["reaction_to"].isna()].copy()
+    # Keep only original messages (not tapbacks) and enrich them with the
+    # aggregations. Decide by message_type, not by reaction_to being empty:
+    # iMessage also links non-tapback rows (game moves, polls, …) to another
+    # message, and those are still messages people can react to.
+    is_tapback = message_type_series.isin(
+        constants.REACTION_TYPES
+    ) | message_type_series.str.startswith("removed", na=False)
+    originals_df = df[~is_tapback.fillna(False)].copy()
     originals_df["reaction_count"] = (
         originals_df["guid"].map(reaction_counts_by_guid).fillna(0).astype("int64")
     )
