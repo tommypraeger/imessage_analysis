@@ -536,13 +536,43 @@ class ReportBuilder:
 
     def slide_dot_plot(self, entry, window):
         """One dot per person: any two stats, with a trend line and how far
-        each person sits above or below it (e.g. reactions over expected)."""
+        each person sits above or below it (e.g. reactions over expected).
+
+        compare: {from, to, label} adds an earlier timeframe: a faded dot per
+        person with an arrow to where they are now (no trend line by default).
+        Each axis may pass function options as args (e.g. {phrase: lol}).
+        """
         import numpy as np
 
-        def axis(spec):
-            table = self._members_table(spec["function"], window)
+        def axis(spec, win=window):
+            table = self._members_table(spec["function"], win, spec.get("args"))
+            # phrase-style functions name columns after the search text; let the
+            # spec use their generic name ("... the entered phrase")
+            table = table.rename(
+                columns=lambda c: re.sub(r'"[^"]*"', "the entered phrase", str(c))
+            )
             column = resolve_column(table, spec["column"])
             return table[column].astype(float), spec.get("label") or column
+
+        def period(win):
+            if win.start is None or win.end is None:
+                return "all time"
+            if win.start.year == win.end.year:
+                return str(win.start.year)
+            return f"{win.start:%Y}–{win.end:%Y}"
+
+        compare = entry.get("compare")
+        earlier, earlier_frame, compare_note = None, None, ""
+        if compare:
+            before = Window.from_spec(compare)
+            ex, _ = axis(entry["x"], before)
+            ey, _ = axis(entry["y"], before)
+            earlier_frame = pd.DataFrame({"x": ex, "y": ey}).dropna()
+            earlier_frame = earlier_frame[earlier_frame.index.isin(self.data.members)]
+            then = compare.get("label") or period(before)
+            now = entry.get("label") or period(window)
+            compare_note = f"faded = {then}  →  solid = {now}"
+            entry = {**entry, "fit": entry.get("fit", False)}
 
         trend, how, chart_note = None, "", ""
         if entry.get("preset") == "rroe":
@@ -598,6 +628,11 @@ class ReportBuilder:
             frame = frame[frame.index.isin(self.data.members)]
         if trend is not None:
             frame = frame.sort_values("over", ascending=False)
+        if earlier_frame is not None:
+            earlier = {
+                self.names(m): (r["x"], r["y"]) for m, r in earlier_frame.iterrows()
+            }
+            chart_note = " · ".join(p for p in (compare_note, chart_note) if p)
         values = {"gold": self.names(frame.index[0])} if len(frame) else {}
         slide = self._base(entry, values, title_default="Dot plot")
         top_y = Inches(1.9 if entry.get("subtitle") else 1.6)
@@ -617,11 +652,23 @@ class ReportBuilder:
             x_format=entry["x"].get("format", "{:,.0f}"),
             y_format=entry["y"].get("format", "{:.2f}"),
             residual_format=entry.get("residual_format", "{:+.2f}"),
-            note=chart_note if entry.get("show_fit", True) else "",
+            note=(chart_note if entry.get("show_fit", True) else compare_note),
+            earlier=earlier,
+            identity=bool(entry.get("identity", False)),
+            identity_label=entry.get("identity_label", "y = x"),
         )
         self.deck.image(slide, path, (left, top, width, height))
         self._caption(slide, entry, values)
         lines = [f"x = {x_label}; y = {y_label}"]
+        if earlier_frame is not None:
+            lines.append(f"Arrows: {compare_note.replace('  ', ' ')}")
+            for m, r in frame.iterrows():
+                if m in earlier_frame.index:
+                    e = earlier_frame.loc[m]
+                    lines.append(
+                        f"   • {self.names(m)}: ({e['x']:.3g}, {e['y']:.3g}) → "
+                        f"({r['x']:.3g}, {r['y']:.3g})"
+                    )
         if trend is not None:
             lines.append(how)
             for m, r in frame.iterrows():

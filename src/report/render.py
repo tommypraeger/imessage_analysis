@@ -484,6 +484,9 @@ def dot_plot_image(
     y_format: str = "{:.2f}",
     residual_format: str = "{:+.2f}",
     note: str = "",
+    earlier=None,
+    identity: bool = False,
+    identity_label: str = "y = x",
 ) -> str:
     """Labeled dots, an optional trend (vectorized x -> y) and dotted lines
     from each dot to it labeled with the gap. Drawn with matplotlib because
@@ -497,7 +500,9 @@ def dot_plot_image(
     from src.utils.graph_utils import dot_font, draw_dots, style_dot_axes
 
     muted = "#" + theme.muted
-    with plt.rc_context({"font.family": dot_font(theme.font), "font.size": 13}):
+    # DejaVu fills in glyphs Helvetica lacks (→ in the compare note)
+    family = [dot_font(theme.font), "DejaVu Sans"]
+    with plt.rc_context({"font.family": family, "font.size": 13}):
         fig, ax = plt.subplots(figsize=size, dpi=200)
         draw_dots(
             fig,
@@ -509,6 +514,9 @@ def dot_plot_image(
             accent="#" + theme.accent,
             muted=muted,
             text="#" + theme.text,
+            earlier=earlier,
+            identity=identity,
+            identity_label=identity_label,
         )
         ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: x_format.format(v)))
         ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: y_format.format(v)))

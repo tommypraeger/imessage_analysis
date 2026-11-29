@@ -27,3 +27,15 @@ def test_axes_still_pad_when_data_starts_above_zero():
 def test_negative_data_keeps_its_padding():
     (_, _), (y_lo, _) = _limits([("A", 1, -0.2), ("B", 2, 0.3)])
     assert y_lo < -0.2
+
+
+def test_identity_line_spans_the_shared_range():
+    fig, ax = plt.subplots()
+    draw_dots(fig, ax, [("A", 1, 2), ("B", 3, 1)], identity=True, identity_label="")
+    lines = [
+        ln for ln in ax.get_lines() if list(ln.get_xdata()) == list(ln.get_ydata())
+    ]
+    plt.close(fig)
+    assert len(lines) == 1
+    lo, hi = lines[0].get_xdata()
+    assert lo < 1 and hi > 2  # covers where both axes overlap

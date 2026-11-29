@@ -445,3 +445,57 @@ def test_text_reactions_slide_leaves_data_alone(chat_data, tmp_path):
     headers = [table.cell(0, c).text for c in range(len(table.columns))]
     assert headers[:2] == ["Names", "Typed ▼"] and "Go-to" in headers
     assert len(chat_data.df) == before
+
+
+def test_dot_plot_compare_draws_arrows_from_earlier_timeframe(chat_data, tmp_path):
+    spec = {
+        "window": {"from": "2026-01-01", "to": "2026-03-31"},
+        "slides": [
+            {
+                "type": "dot_plot",
+                "title": "Then vs now",
+                "x": {
+                    "function": "messages_sent",
+                    "column": "Total messages (excluding reactions)",
+                },
+                "y": {
+                    "function": "reactions_received",
+                    "column": "Reactions received per message",
+                },
+                "compare": {"from": "2025-06-01", "to": "2025-12-31", "label": "2025"},
+            }
+        ],
+    }
+    out = tmp_path / "compare.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    notes = (tmp_path / "compare_notes.md").read_text()
+    assert "Arrows: faded = 2025 → solid = 2026" in notes
+    assert "Trend line" not in notes  # no trend by default when comparing
+    assert notes.count(") → (") == len(chat_data.members)
+
+
+def test_dot_plot_axis_args_and_generic_phrase_column(chat_data, tmp_path):
+    spec = {
+        "window": {"from": "2026-01-01", "to": "2026-03-31"},
+        "slides": [
+            {
+                "type": "dot_plot",
+                "title": "Phrases",
+                "fit": False,
+                "x": {
+                    "function": "phrase",
+                    "column": "Messages that contain the entered phrase",
+                    "args": {"phrase": "the"},
+                },
+                "y": {
+                    "function": "phrase",
+                    "column": "Percent of messages that contain the entered phrase",
+                    "args": {"phrase": "and"},
+                },
+            }
+        ],
+    }
+    out = tmp_path / "phrases.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    slide = Presentation(str(out)).slides[0]
+    assert any(sh.shape_type == 13 for sh in slide.shapes)  # chart, not an error

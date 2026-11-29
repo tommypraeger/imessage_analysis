@@ -284,6 +284,24 @@ slides:
     audience: 1          # 0–1: correct for who can react to you (1 = fully)
     trend: linear        # or log (flattens out at high volume)
 
+  # Change over time: a faded dot per person for an earlier timeframe with an
+  # arrow to where they are now. Axes can pass function options as args.
+  - type: dot_plot
+    title: lol vs lmao
+    x:
+      function: phrase
+      column: Percent of messages that contain the entered phrase
+      args: {phrase: '(?i)\bl+o+l+(?:o+l+)*\b', regex: true}
+      label: "% of messages with lol"
+      format: "{:.1f}%"
+    y:
+      function: phrase
+      column: Percent of messages that contain the entered phrase
+      args: {phrase: '(?i)\bl+m+f*a+o+\b', regex: true}
+      label: "% of messages with lmao"
+      format: "{:.1f}%"
+    compare: {from: 2025-01-01, to: 2025-12-31}   # optional label: "last year"
+
   # Any two per-person stats as labeled dots, with a trend line and each
   # person's gap from it
   - type: dot_plot

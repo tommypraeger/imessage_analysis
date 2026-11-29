@@ -303,10 +303,18 @@ def draw_dots(
     muted: str = DOT_STYLE["muted"],
     text: str = DOT_STYLE["text"],
     decorate=None,
+    earlier=None,
+    identity: bool = False,
+    identity_label: str = "y = x",
 ) -> None:
     """Labeled dots, an optional trend (vectorized x -> y) and dotted lines from
     each dot to it labeled with the gap. Labels are placed so they don't
     overlap dots, lines or each other.
+
+    earlier: optional {name: (x, y)} for an earlier timeframe; each shows as a
+    faded dot with an arrow to that person's current dot.
+
+    identity: draw a dashed y = x line (labeled identity_label at its top end).
 
     decorate: optional callable(ax) -> list of matplotlib Text artists, run once
     the axis limits are set; name labels steer clear of the text it returns.
@@ -314,8 +322,9 @@ def draw_dots(
     points = list(points)
     if not points:
         return
-    xs = [x for _, x, _ in points]
-    ys = [y for _, _, y in points]
+    earlier = {k: v for k, v in (earlier or {}).items() if v is not None}
+    xs = [x for _, x, _ in points] + [x for x, _ in earlier.values()]
+    ys = [y for _, _, y in points] + [y for _, y in earlier.values()]
     span_x = (max(xs) - min(xs)) or 1.0
     span_y = (max(ys) - min(ys)) or 1.0
     x_lo, y_lo = min(xs) - 0.08 * span_x, min(ys) - 0.12 * span_y
@@ -350,8 +359,50 @@ def draw_dots(
                     linestyle=(0, (1, 2)),
                     zorder=1,
                 )
+    identity_line = None
+    if identity:
+        (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
+        lo, hi = max(x0, y0), min(x1, y1)
+        if lo < hi:
+            ax.plot(
+                [lo, hi],
+                [lo, hi],
+                color=muted,
+                linestyle=(0, (5, 4)),
+                linewidth=1.4,
+                zorder=1,
+            )
+            identity_line = (lo, hi)
+    arrows = []
+    for name, x, y in points:
+        if name not in earlier:
+            continue
+        x0, y0 = earlier[name]
+        ax.scatter([x0], [y0], s=70, color=accent, alpha=0.3, zorder=2, clip_on=False)
+        ax.annotate(
+            "",
+            xy=(x, y),
+            xytext=(x0, y0),
+            arrowprops=dict(
+                arrowstyle="-|>",
+                color=muted,
+                lw=1.6,
+                shrinkA=5,
+                shrinkB=7,
+                mutation_scale=14,
+            ),
+            zorder=2,
+        )
+        arrows.append(((x0, y0), (x, y)))
     # clip_on=False so a dot sitting on a zero axis isn't cut in half
-    ax.scatter(xs, ys, s=110, color=accent, zorder=3, clip_on=False)
+    ax.scatter(
+        [x for _, x, _ in points],
+        [y for _, _, y in points],
+        s=110,
+        color=accent,
+        zorder=3,
+        clip_on=False,
+    )
 
     # place labels without overlaps: try spots around each dot in order and
     # keep the first whose box (in pixels) clears everything placed so far
@@ -365,6 +416,33 @@ def draw_dots(
         for px, py in (to_px((x, y)) for _, x, y in points)
     ]
     frame = ax.get_window_extent()
+    if identity_line is not None:
+        lo, hi = identity_line
+        for k in range(41):
+            v = lo + (hi - lo) * k / 40
+            px, py = to_px((v, v))
+            taken.append((px - 3, py - 3, px + 3, py + 3))
+        if identity_label:
+            label = ax.annotate(
+                identity_label,
+                (hi, hi),
+                xytext=(-4, 4),
+                textcoords="offset points",
+                ha="right",
+                va="bottom",
+                fontsize=11,
+                color=muted,
+                rotation=0,
+            )
+            bb = label.get_window_extent(fig.canvas.get_renderer())
+            taken.append((bb.x0, bb.y0, bb.x1, bb.y1))
+    for (x0, y0), (x1, y1) in arrows:
+        # keep labels off the faded dots and the arrows
+        px, py = to_px((x0, y0))
+        taken.append((px - dot_r, py - dot_r, px + dot_r, py + dot_r))
+        for k in range(1, 20):
+            ax_, ay_ = to_px((x0 + (x1 - x0) * k / 20, y0 + (y1 - y0) * k / 20))
+            taken.append((ax_ - 3, ay_ - 3, ax_ + 3, ay_ + 3))
     renderer = fig.canvas.get_renderer()
     for artist in extra_text:
         bb = artist.get_window_extent(renderer)
