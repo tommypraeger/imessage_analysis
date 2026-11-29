@@ -3,15 +3,9 @@ from typing import Dict, Optional, Tuple
 import pandas as pd
 
 from src.functions import Function
-from src.functions.definitions.message_series import (
-    add_message_series_columns,
-    message_series_count_by_sender,
-)
-from src.functions.definitions.word_count import (
-    add_word_count_columns,
-    total_word_count_by_sender,
-)
+from src.functions.definitions.message_series import add_message_series_columns
 from src.utils import constants, helpers
+from src.utils.conversation_score import score_conversations
 
 CVA_PLUS_CATEGORY = "CVA+ Rating"
 VOLUME_COMPONENT_CATEGORY = "Volume component"
@@ -29,35 +23,41 @@ CVA_REACTION_EFFICIENCY_WEIGHTS = {
     "custom emoji": 1.2,
 }
 
+# Volume: how much you put in. Message series (a run of texts from one person)
+# instead of raw messages, so burst-texters and one-line texters count alike.
 VOLUME_METRIC_KEYS = [
-    "messages_sent",
-    "conversations_started",
-    "conversations_participated",
-    "reactions_received",
-    "reactions_sent",
     "message_series",
-    "total_word_count",
+    "reactions_sent",
+    "reactions_received",
+    "conversations_participated",
+    "conversations_started",
+    "conversation_value",
 ]
+# Efficiency: how well it lands, per series.
 EFFICIENCY_METRIC_KEYS = [
-    "weighted_reactions_per_message",
-    "non_solo_conversation_rate",
+    "best_reactions_per_series",
+    "series_hit_rate",
 ]
 CVA_METRIC_WEIGHTS = {
-    "messages_sent": 0.3,
-    "conversations_started": 1.5,
-    "conversations_participated": 1.0,
-    "reactions_received": 0.5,
-    "reactions_sent": 1.0,
-    "message_series": 0.8,
-    "total_word_count": 0.5,
-    "weighted_reactions_per_message": 1.5,
-    "non_solo_conversation_rate": 1.0,
+    "message_series": 1.0,
+    "reactions_sent": 0.75,
+    "reactions_received": 0.75,
+    "conversations_participated": 0.75,
+    # who sends the first message after a lull is noisy; conversation_value
+    # credits whoever actually carried each conversation instead
+    "conversations_started": 0.5,
+    "conversation_value": 1.25,
+    # weighted reactions on the best-received message of each series
+    "best_reactions_per_series": 1.5,
+    # share of series where any message got a reaction (other than ? or 👎)
+    "series_hit_rate": 1.0,
 }
 
 
 class CVAPlus(Function):
     def __init__(self):
         self._original_messages_df: Optional[pd.DataFrame] = None
+        self._conversation_value: Optional[pd.DataFrame] = None
         self._member_stats_cache: Dict[str, Dict[str, Dict[str, float]]] = {}
         self._score_cache: Dict[
             Tuple[str, float, float], Dict[str, Dict[str, float]]
@@ -85,11 +85,26 @@ class CVAPlus(Function):
             df, minutes_threshold=minutes_threshold
         )
         df = add_message_series_columns(df, minutes_threshold=minutes_threshold)
-        df = add_word_count_columns(df)
         self._original_messages_df = helpers.add_reactions_for_each_message(df)
+        self._conversation_value = self._score_conversations(df, minutes_threshold)
         self._member_stats_cache.clear()
         self._score_cache.clear()
         return df
+
+    @staticmethod
+    def _score_conversations(df, minutes_threshold) -> pd.DataFrame:
+        """Each member's share of each conversation's score: (sender, value, period)."""
+        members = sorted(str(m) for m in df["sender"].dropna().unique())
+        convs, shares = score_conversations(df, members, minutes=minutes_threshold)
+        value = shares.reset_index()
+        value.columns = ["conversation", "sender", "share"]
+        value["value"] = value["share"] * value["conversation"].map(convs["score"])
+        if "time_period" in df.columns:
+            # a conversation belongs to the period it started in
+            period_at = df.drop_duplicates("time").set_index("time")["time_period"]
+            starts = convs["start"].map(period_at)
+            value["time_period"] = value["conversation"].map(starts)
+        return value
 
     def _get_weight_split(self, args) -> Tuple[float, float]:
         volume_weight = getattr(args, "cva_volume_weight", None)
@@ -121,12 +136,6 @@ class CVAPlus(Function):
 
         messages = helpers.get_messages(df, time_period=time_period)
         messages = messages[messages["sender"].notna()].copy()
-        non_reaction_messages = helpers.get_non_reaction_messages(
-            df, time_period=time_period
-        )
-        non_reaction_messages = non_reaction_messages[
-            non_reaction_messages["sender"].notna()
-        ].copy()
 
         if self._original_messages_df is None:
             originals = helpers.add_reactions_for_each_message(df)
@@ -144,7 +153,6 @@ class CVAPlus(Function):
             member_conversations,
         ) = helpers.summarize_conversations(df, time_period=time_period)
 
-        non_reaction_counts = non_reaction_messages.groupby("sender").size().to_dict()
         if "message_type" in messages.columns:
             message_types = messages["message_type"].astype("string")
             reaction_rows = messages[message_types.isin(constants.REACTION_TYPES)]
@@ -155,66 +163,81 @@ class CVAPlus(Function):
         sender_series = messages["sender"].astype("string")
         member_names = sorted([str(name) for name in sender_series.unique().tolist()])
 
-        word_counts = total_word_count_by_sender(df, time_period=time_period)
-        message_series_counts = message_series_count_by_sender(
-            df, time_period=time_period
-        )
+        series = self._series_stats(originals)
+        conv_value = getattr(self, "_conversation_value", None)
+        if conv_value is not None and len(conv_value):
+            if time_period is not None and "time_period" in conv_value:
+                conv_value = conv_value[conv_value["time_period"] == time_period]
+            value_by_member = conv_value.groupby("sender")["value"].sum().to_dict()
+        else:
+            value_by_member = {}
         stats = {}
         for member in member_names:
-            member_non_reaction_count = int(non_reaction_counts.get(member, 0))
             member_participation = len(member_conversations.get(member, set()))
-
-            member_started_convs = [
-                conv_id
-                for conv_id, starter in starter_by_conv.items()
-                if starter == member
-            ]
-            member_starters = len(member_started_convs)
-            solo_started = sum(
-                1
-                for conv_id in member_started_convs
-                if len(participants_by_conv.get(conv_id, set())) <= 1
+            member_starters = sum(
+                1 for starter in starter_by_conv.values() if starter == member
             )
-            if member_starters > 0:
-                solo_pct = helpers.safe_divide(solo_started, member_starters) * 100.0
-                non_solo_rate = round(max(0.0, 100.0 - solo_pct), 2)
-            else:
-                non_solo_rate = 100.0
-
             originals_group = originals_groups.get(member)
             if originals_group is not None and len(originals_group):
                 reactions_received = int(originals_group["reaction_count"].sum())
             else:
                 reactions_received = 0
-
-            weighted_reactions = 0.0
-            weighted_map = CVA_REACTION_EFFICIENCY_WEIGHTS
-            if originals_group is not None and len(originals_group):
-                for reactions_list in originals_group["reactions_per_user"]:
-                    if not isinstance(reactions_list, list):
-                        continue
-                    for _, reaction_type in reactions_list:
-                        weight = weighted_map.get(str(reaction_type), 1.0)
-                        weighted_reactions += weight
-
-            weighted_reactions_per_message = helpers.safe_divide(
-                weighted_reactions, member_non_reaction_count
-            )
-
+            n_series, best_total, hits = series.get(member, (0, 0.0, 0))
             stats[member] = {
-                "messages_sent": float(member_non_reaction_count),
-                "conversations_started": float(member_starters),
-                "conversations_participated": float(member_participation),
-                "reactions_received": float(reactions_received),
+                "message_series": float(n_series),
                 "reactions_sent": float(reactions_sent_counts.get(member, 0)),
-                "message_series": float(message_series_counts.get(member, 0)),
-                "total_word_count": float(word_counts.get(member, 0)),
-                "weighted_reactions_per_message": weighted_reactions_per_message,
-                "non_solo_conversation_rate": non_solo_rate,
+                "reactions_received": float(reactions_received),
+                "conversations_participated": float(member_participation),
+                "conversations_started": float(member_starters),
+                "conversation_value": float(value_by_member.get(member, 0.0)),
+                "best_reactions_per_series": helpers.safe_divide(best_total, n_series),
+                "series_hit_rate": helpers.safe_divide(hits, n_series),
             }
 
         self._member_stats_cache[cache_key] = stats
         return stats
+
+    @staticmethod
+    def _series_stats(originals: pd.DataFrame) -> Dict[str, Tuple[int, float, int]]:
+        """member -> (series, sum of each series' best weighted reactions,
+        series where a message got a positively weighted reaction). Series are runs of one person's messages,
+        reactions ignored, restarting after a conversation gap."""
+        if not len(originals):
+            return {}
+        o = originals.sort_values("time", kind="stable")
+        new = o["sender"].ne(o["sender"].shift())
+        for col in ("is new message series?", "is conversation starter?"):
+            if col in o.columns:
+                new = new | o[col].fillna(False).astype(bool)
+        series_id = new.cumsum()
+        weights = CVA_REACTION_EFFICIENCY_WEIGHTS
+        weighted = o["reactions_per_user"].map(
+            lambda reactions: (
+                sum(weights.get(str(kind), 1.0) for _, kind in (reactions or []))
+                if isinstance(reactions, list)
+                else 0.0
+            )
+        )
+        per_series = pd.DataFrame(
+            {
+                "sender": o["sender"],
+                "best": weighted,
+                # a hit is a reaction that counts for something (not ? or 👎)
+                "hit": weighted > 0,
+            }
+        ).groupby(series_id)
+        per_series = pd.DataFrame(
+            {
+                "sender": per_series["sender"].first(),
+                "best": per_series["best"].max(),
+                "hit": per_series["hit"].any(),
+            }
+        )
+        grouped = per_series.groupby("sender")
+        return {
+            str(member): (int(len(g)), float(g["best"].sum()), int(g["hit"].sum()))
+            for member, g in grouped
+        }
 
     def _normalize_metric(self, values: Dict[str, float]) -> Dict[str, float]:
         if not values:

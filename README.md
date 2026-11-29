@@ -158,7 +158,12 @@ This is the average number of words in each message.
 This is the average length of each word sent.
 
 #### CVA+ (Conversational Value Added)
-A composite score blending volume and efficiency metrics (messages sent, conversations started/participated, reactions, word volume, and solo-conversation rate), with adjustable weights for volume vs. efficiency.
+A composite score blending volume and efficiency, with adjustable weights for volume vs. efficiency (50/50 by default). Each stat is scaled so the group average is 100.
+
+- **Volume:** message series (runs of texts from one person, so burst-texters and one-line texters count alike), reactions sent, reactions received, conversations participated in, conversations started (lightly weighted, since who sends the first message after a lull is noisy), and conversation value: each conversation's score split by how much each person carried it (their messages plus half the reactions they gave).
+- **Efficiency:** weighted reactions on the best-received message of each series, and the share of series that got a positive reaction. Reactions are weighted love/laugh/custom emoji 1.2, emphasize 1, like 0.5, dislike/question 0.
+
+Conversation scores (shared with the report's conversation slides) are size × spread × √heat: size is messages plus reactions, spread is how many people were effectively involved, and heat is reactions per message compared with that year's norm.
 
 #### Attachments
 This is how many messages are attachments. Attachments are defined as anything that isn't plain text.
