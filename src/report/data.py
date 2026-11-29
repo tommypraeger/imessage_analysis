@@ -433,8 +433,29 @@ class ChatData:
         if window.end is not None:
             out = out[out["start"] <= window.end]
         out = out.sort_values(["score", "start"], ascending=[False, True])
+        out.attrs["cache_key"] = key
         self._cache[key] = out
+        share = involved / involved.groupby(level=0).transform("sum")
+        share = share[share.index.get_level_values(0).isin(out.index)]
+        self._cache[("shares",) + key] = share.rename("share")
         return out.copy()
+
+    def conversation_shares(self, window: Window, **scoring) -> pd.DataFrame:
+        """Each member's share of each conversation in the window.
+
+        A person's share is their messages + ½ × (weighted) reactions they gave,
+        over everyone's, so it credits whoever carried the conversation rather
+        than whoever happened to send the first message. Takes the same scoring
+        options as conversations(). Columns: conversation, sender, share,
+        score, value (= share × score).
+        """
+        convs = self.conversations(window, **scoring)
+        share = self._cache[("shares",) + convs.attrs["cache_key"]].reset_index()
+        share.columns = ["conversation", "sender", "share"]
+        share = share[share["conversation"].isin(convs.index)]
+        share["score"] = share["conversation"].map(convs["score"])
+        share["value"] = share["share"] * share["score"]
+        return share.reset_index(drop=True)
 
     def link_preview(self, row) -> Optional[dict]:
         """iMessage's saved link preview for a message: title, summary, url.

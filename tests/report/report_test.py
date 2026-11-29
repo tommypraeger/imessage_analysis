@@ -371,3 +371,21 @@ def test_likes_count_half_in_conversation_score():
     assert convs.loc[2, "score"] > convs.loc[1, "score"]
     even = data.conversations(Window.from_spec({}), reaction_weights={"like": 1})
     assert even["score"].round(9).nunique() == 1
+
+
+def test_conversation_shares_split_each_score(chat_data):
+    window = Window.from_spec({"from": "2026-01-01", "to": "2026-03-31"})
+    convs = chat_data.conversations(window)
+    shares = chat_data.conversation_shares(window)
+    assert set(shares["conversation"]) == set(convs.index)
+    per_conv = shares.groupby("conversation")
+    assert (per_conv["share"].sum().round(9) == 1).all()
+    assert (
+        per_conv["value"]
+        .sum()
+        .round(6)
+        .equals(convs["score"].round(6).reindex(per_conv["value"].sum().index))
+    )
+    # options pass through to the same scoring
+    heavy = chat_data.conversation_shares(window, heat_power=1.0)
+    assert not heavy["score"].equals(shares["score"])
