@@ -214,7 +214,9 @@ class Deck:
         font_size: Optional[int] = None,
         widths: Optional[List[float]] = None,
         formats: Optional[Dict[str, str]] = None,
+        links: Optional[Dict[tuple, str]] = None,
     ):
+        """links: {(row number from 0, column name): url} makes that cell a link."""
         data = df.reset_index() if index_label else df
         if index_label and data.columns[0] != index_label:
             data = data.rename(columns={data.columns[0]: index_label})
@@ -236,7 +238,9 @@ class Deck:
             for c in range(1, cols):
                 tbl.columns[c].width = int((width - first_w) / (cols - 1))
 
-        def style(cell, text, bold=False, fill=None, align=PP_ALIGN.LEFT, color=None):
+        def style(
+            cell, text, bold=False, fill=None, align=PP_ALIGN.LEFT, color=None, url=None
+        ):
             cell.text = text
             cell.margin_left = cell.margin_right = Inches(0.08)
             cell.vertical_anchor = MSO_ANCHOR.MIDDLE
@@ -252,6 +256,8 @@ class Deck:
                 run.font.bold = bold
                 run.font.name = self.theme.font
                 run.font.color.rgb = rgb(color or self.theme.text)
+                if url:
+                    run.hyperlink.address = url
 
         aligns = [
             (
@@ -285,6 +291,7 @@ class Deck:
                     formatters[col](row[col]),
                     bold=(col == highlight),
                     align=aligns[c],
+                    url=(links or {}).get((r - 1, col)),
                 )
         return gshape
 

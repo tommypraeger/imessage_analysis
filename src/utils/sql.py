@@ -76,6 +76,13 @@ def get_df(name, group, *, conn):
     """
     chat_ids = helpers.get_chat_ids()[name]
     placeholders = ",".join(["?"] * len(chat_ids))
+    # inline replies (iOS 14+); older databases don't have the column
+    message_cols = {row[1] for row in conn.execute("PRAGMA table_info(message)")}
+    replied_to = (
+        "m.thread_originator_guid"
+        if "thread_originator_guid" in message_cols
+        else "NULL"
+    )
     query = f"""
         SELECT m.ROWID AS id,
                m.text,
@@ -85,6 +92,7 @@ def get_df(name, group, *, conn):
                m.guid,
                m.associated_message_guid AS reaction_to,
                m.associated_message_type AS message_type,
+               {replied_to} AS replied_to,
                m.attributedBody AS attributed_body,
                att.mime_type AS type,
                att.filename AS attachment_path
@@ -119,6 +127,7 @@ def get_df(name, group, *, conn):
         "guid",
         "reaction_to",
         "message_type",
+        "replied_to",
         "attributed_body",
         "type",
         "attachment_path",

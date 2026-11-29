@@ -42,12 +42,20 @@ context:
   # 2026-03-14 18:42: right after the buzzer beater
 
 # Conversation slides (and player cards) score conversations like this.
-# Score = (messages + reaction_weight × reactions) × spread^spread_power,
-# spread = effective number of people talking ÷ chat members.
+# Score = size^size_power × spread^spread_power × heat^heat_power
+#   size   = messages + reactions (a reaction = one message at that year's rate)
+#   spread = effective number of people involved ÷ chat members
+#   heat   = reactions per message vs. that year's norm
+# Only the powers relative to each other matter.
 conversation_score:
-  minutes: 60
-  reaction_weight: 1
+  minutes: 60          # a gap longer than this starts a new conversation
+  reply_hours: 24      # an inline reply this soon counts toward the original's
+  size_power: 1
   spread_power: 1
+  heat_power: 0.5
+  reaction_weights:    # reaction types that count less (others count 1)
+    like: 0.5
+    dislike: 0.5
 
 slides:
   - type: title

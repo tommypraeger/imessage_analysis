@@ -26,6 +26,9 @@ from src.actions.analysis.scatter import run_scatter
 from src.utils import constants, helpers
 from src.utils.parse_args import get_analysis_args
 
+# likes/dislikes are often votes ("👍 if you can hang friday"), not applause
+DEFAULT_REACTION_WEIGHTS = {"like": 0.5, "dislike": 0.5}
+
 
 def to_timestamp(value, end_of_day: bool = False) -> Optional[pd.Timestamp]:
     """Accept a YAML date, datetime, or 'YYYY-MM-DD' string."""
@@ -283,62 +286,148 @@ class ChatData:
         self,
         window: Window,
         minutes: int = constants.DEFAULT_CONVERSATION_STARTER_THRESHOLD_MINUTES,
-        reaction_weight: float = 1.0,
+        reply_hours: float = 24,
+        size_power: float = 1.0,
         spread_power: float = 1.0,
+        heat_power: float = 0.5,
+        reaction_weights: Optional[Dict[str, float]] = None,
     ) -> pd.DataFrame:
         """One row per conversation that starts inside the window, with a score.
 
         A conversation is a run of messages with no gap longer than `minutes`
-        (same rule as the conversation_starter / participation functions).
+        (same rule as the conversation_starter / participation functions). An
+        inline reply sent within `reply_hours` of the message it answers counts
+        toward that message's conversation instead, along with its reactions.
 
-        score = (messages + reaction_weight * reactions) * spread ** spread_power
-        spread = effective participants / chat members, where effective
-        participants = exp(entropy of who sent the messages). It equals the
-        head count when everyone talks equally and shrinks toward 1 when one
-        or two people dominate.
+        score = size^size_power × spread^spread_power × heat^heat_power
+          size   = messages + reactions ÷ that year's reactions per message
+                   (a reaction is worth more in a year the chat reacted less)
+          spread = effective people involved ÷ chat members: exp(entropy) of
+                   each person's messages + ½ × reactions they gave. Equals the
+                   head count when everyone joins in equally, shrinks toward 1
+                   when one or two people dominate.
+          heat   = reactions per message ÷ that year's rate, pulled toward 1 for
+                   short conversations (as if every one had 10 typical messages
+                   more), so a 5-message burst can't win on luck.
+        Reactions in size, spread and heat count by `reaction_weights` (default:
+        likes and dislikes ½, since they're often votes on a plan rather than a
+        reaction to something good); the `reactions` column is the raw count.
         """
+        weights = dict(DEFAULT_REACTION_WEIGHTS)
+        weights.update(reaction_weights or {})
         key = (
             "conversations",
             window.start,
             window.end,
             minutes,
-            reaction_weight,
+            reply_hours,
+            size_power,
             spread_power,
+            heat_power,
+            tuple(sorted(weights.items())),
         )
         if key in self._cache:
             return self._cache[key].copy()
-        df = self.df.sort_values("time", kind="stable").copy()
-        df = helpers.compute_conversation_columns(df, minutes_threshold=minutes)
+        df = self.df.sort_values("time", kind="stable")
         mtype = df["message_type"].astype(str)
         is_reaction = mtype.isin(constants.REACTION_TYPES) | mtype.str.startswith(
             "removed"
         )
         msgs = df[~is_reaction & df["sender"].isin(self.members)]
-        reacts = df[mtype.isin(constants.REACTION_TYPES)]
+        msgs = msgs.drop_duplicates("guid") if "guid" in msgs else msgs
+        msgs = msgs.reset_index(drop=True)
+        gap = msgs["time"].diff()
+        msgs["conv"] = (gap.isna() | (gap > pd.Timedelta(minutes=minutes))).cumsum()
+        guid = msgs["guid"].astype(str) if "guid" in msgs else None
 
-        conv = "conversation number"
-        grouped = msgs.groupby(conv)
-        first = msgs.drop_duplicates(conv, keep="first").set_index(conv)
+        # a reply within reply_hours counts toward the conversation it answers
+        msgs["credit"] = msgs["conv"]
+        if guid is not None and "replied_to" in msgs:
+            pos = pd.Series(msgs.index, index=guid)
+            pos = pos[~pos.index.duplicated()]
+            replied = msgs["replied_to"].astype("string")
+            parent = replied.map(pos)
+            ok = parent.notna()
+            parent_i = parent[ok].astype(int)
+            age = (
+                msgs.loc[ok, "time"] - msgs.loc[parent_i.to_numpy(), "time"].to_numpy()
+            )
+            ok_age = (age >= pd.Timedelta(0)) & (age <= pd.Timedelta(hours=reply_hours))
+            idx = parent_i[ok_age].index
+            msgs.loc[idx, "credit"] = msgs.loc[
+                parent_i[ok_age].to_numpy(), "conv"
+            ].to_numpy()
+        msgs["late_reply"] = msgs["credit"] != msgs["conv"]
+
+        # reactions follow the message they react to
+        reacts = df[
+            mtype.isin(constants.REACTION_TYPES) & df["sender"].isin(self.members)
+        ]
+        if guid is not None:
+            to_conv = pd.Series(msgs["credit"].to_numpy(), index=guid)
+            to_conv = to_conv[~to_conv.index.duplicated()]
+            r_conv = helpers.normalize_reaction_guid(reacts["reaction_to"]).map(to_conv)
+            reacts = reacts.assign(conv=r_conv).dropna(subset=["conv"])
+            reacts["conv"] = reacts["conv"].astype(int)
+            reacts["weight"] = (
+                reacts["message_type"].astype(str).map(weights).fillna(1.0)
+            )
+        else:
+            reacts = reacts.iloc[0:0].assign(
+                conv=pd.Series(dtype=int), weight=pd.Series(dtype=float)
+            )
+
+        own = msgs[~msgs["late_reply"]]  # where each conversation starts / ends
+        first = own.drop_duplicates("conv", keep="first").set_index("conv")
+        credited = msgs.groupby("credit")
         out = pd.DataFrame(
             {
-                "start": grouped["time"].min(),
-                "end": grouped["time"].max(),
+                "start": own.groupby("conv")["time"].min(),
+                "end": own.groupby("conv")["time"].max(),
                 "starter": first["sender"],
                 "opener_text": first["text"],
                 "opener_type": first["type"] if "type" in first else None,
-                "messages": grouped.size(),
-                "participants": grouped["sender"].nunique(),
+                "opener_guid": first["guid"] if "guid" in first else None,
+                "messages": credited.size(),
+                "participants": credited["sender"].nunique(),
+                "late_replies": credited["late_reply"].sum(),
             }
+        ).dropna(subset=["start"])
+        out["reactions"] = (
+            reacts.groupby("conv").size().reindex(out.index, fill_value=0)
         )
-        counts = msgs.groupby([conv, "sender"]).size()
-        share = counts / counts.groupby(level=0).transform("sum")
-        entropy = -(share * np.log(share)).groupby(level=0).sum()
-        out["effective_participants"] = np.exp(entropy)
-        out["reactions"] = reacts.groupby(conv).size().reindex(out.index, fill_value=0)
-        out["spread"] = out["effective_participants"] / max(len(self.members), 1)
-        out["score"] = (out["messages"] + reaction_weight * out["reactions"]) * out[
-            "spread"
-        ] ** spread_power
+        weighted = (
+            reacts.groupby("conv")["weight"].sum().reindex(out.index, fill_value=0)
+        )
+
+        def effective(counts):
+            share = counts / counts.groupby(level=0).transform("sum")
+            return np.exp(-(share * np.log(share)).groupby(level=0).sum())
+
+        talk = msgs.groupby(["credit", "sender"]).size()
+        talk.index.names = ["conv", "sender"]
+        out["effective_participants"] = effective(talk).reindex(out.index)
+        given = reacts.groupby(["conv", "sender"])["weight"].sum()
+        involved = talk.add(0.5 * given, fill_value=0)
+        out["spread"] = effective(involved).reindex(out.index) / max(
+            len(self.members), 1
+        )
+
+        year = out["start"].dt.year
+        by_year = out.assign(weighted=weighted).groupby(year)
+        by_year = by_year[["weighted", "messages"]].sum()
+        rate = year.map(
+            (by_year["weighted"] / by_year["messages"]).where(lambda r: r > 0)
+        ).fillna(1.0)
+        prior = 10
+        out["size"] = out["messages"] + weighted / rate
+        out["heat"] = (weighted + prior * rate) / (rate * (out["messages"] + prior))
+        out["score"] = (
+            out["size"] ** size_power
+            * out["spread"] ** spread_power
+            * out["heat"] ** heat_power
+        )
+        out = out.rename_axis("conversation")
         if window.start is not None:
             out = out[out["start"] >= window.start]
         if window.end is not None:

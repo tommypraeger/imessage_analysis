@@ -1287,20 +1287,49 @@ class ReportBuilder:
         }
         return {
             "minutes": int(cfg.get("minutes", 60)),
-            "reaction_weight": float(cfg.get("reaction_weight", 1.0)),
+            "reply_hours": float(cfg.get("reply_hours", 24)),
+            "size_power": float(cfg.get("size_power", 1.0)),
             "spread_power": float(cfg.get("spread_power", 1.0)),
+            "heat_power": float(cfg.get("heat_power", 0.5)),
+            "reaction_weights": {
+                str(k): float(v) for k, v in (cfg.get("reaction_weights") or {}).items()
+            },
         }
 
     def _score_note(self, scoring) -> str:
+        def term(name, power):
+            if power == 1:
+                return name
+            return f"√{name}" if power == 0.5 else f"{name}^{power:g}"
+
+        formula = " × ".join(
+            term(n, scoring[f"{n}_power"])
+            for n in ("size", "spread", "heat")
+            if scoring[f"{n}_power"]
+        )
         return (
             "Conversation = messages with no gap longer than "
-            f"{scoring['minutes']} min. Score = (messages + "
-            f"{scoring['reaction_weight']:g} × reactions) × spread"
-            + (f"^{scoring['spread_power']:g}" if scoring["spread_power"] != 1 else "")
-            + ", where spread = effective number of people talking ÷ "
-            f"{len(self.data.members)} (equals the head count when everyone talks "
-            "equally, shrinks toward 1 when one or two people dominate)."
+            f"{scoring['minutes']} min; an inline reply within "
+            f"{scoring['reply_hours']:g}h counts toward the conversation it answers. "
+            f"Score = {formula}. Size = messages + reactions (a reaction counts "
+            "as one message at that year's reaction rate). Spread = effective "
+            f"number of people involved ÷ {len(self.data.members)} (talking, plus "
+            "half credit for reacting; equals the head count when everyone joins "
+            "in equally, shrinks toward 1 when one or two people dominate). "
+            "Heat = reactions per message vs. that year's norm, pulled toward "
+            "average for short conversations." + self._weights_note(scoring)
         )
+
+    @staticmethod
+    def _weights_note(scoring) -> str:
+        from src.report.data import DEFAULT_REACTION_WEIGHTS
+
+        weights = {**DEFAULT_REACTION_WEIGHTS, **scoring.get("reaction_weights", {})}
+        odd = {k: v for k, v in weights.items() if v != 1}
+        if not odd:
+            return ""
+        parts = ", ".join(f"{k} reacts count {v:g}×" for k, v in odd.items())
+        return f" In the score, {parts} (the table shows raw reaction counts)."
 
     def slide_top_conversations(self, entry, window):
         scoring = self._scoring(entry)
@@ -1311,7 +1340,7 @@ class ReportBuilder:
             values = {"gold": self.names(convs.iloc[0]["starter"])}
         slide = self._base(entry, values, title_default="Conversations of the Year")
         summaries = {str(k): v for k, v in (entry.get("summaries") or {}).items()}
-        rows = []
+        rows, links = [], {}
         when_fmt = (
             "%b %-d, %Y"
             if len(convs) and convs["start"].dt.year.nunique() > 1
@@ -1321,11 +1350,32 @@ class ReportBuilder:
             summary = summaries.get(
                 c["start"].strftime("%Y-%m-%d %H:%M")
             ) or summaries.get(c["start"].strftime("%Y-%m-%d"))
+            limit = entry.get("opener_length", 44)
             opener = message_preview(
                 {"text": c["opener_text"], "type": c["opener_type"]},
-                entry.get("opener_length", 44),
+                limit,
                 by_hand=False,
             )
+            if opener.startswith("🔗"):
+                # a link opener: show the tweet / page it points to, and link it
+                head = {"guid": c.get("opener_guid"), "text": c["opener_text"]}
+                preview = self.data.link_preview(head) or {}
+                url = preview.get("url") or str(c["opener_text"] or "").strip()
+                if url.startswith("http"):
+                    links[(len(rows), "What happened")] = url
+                said = preview.get("summary") or preview.get("title")
+                if said:
+                    who = preview.get("title") if preview.get("summary") else None
+                    who = re.sub(r"\s*\(@[^)]*\)$", "", who or "") or None
+                    said = " ".join(str(said).split())
+                    room = limit + 16 - len(who or "")
+                    said = said if len(said) <= room else said[: room - 1] + "…"
+                    opener = f"🔗 {who}: “{said}”" if who else f"🔗 “{said}”"
+                elif url.startswith("http"):
+                    short = re.sub(r"^https?://(www\.)?", "", url)
+                    opener = "🔗 " + (
+                        short if len(short) <= limit else short[: limit - 1] + "…"
+                    )
             rows.append(
                 {
                     "When": c["start"]
@@ -1358,6 +1408,7 @@ class ReportBuilder:
                 index_label="When",
                 widths=[0.15, 0.11, 0.38, 0.1, 0.08, 0.1, 0.08],
                 font_size=entry.get("font_size", 14),
+                links=links,
             )
         self._caption(slide, entry, values)
         transcript_dir = self._write_transcripts(convs)
@@ -1366,19 +1417,25 @@ class ReportBuilder:
             "Add a line per conversation under `summaries:` in the spec, keyed by "
             "date + start time, e.g. 2026-03-14 18:30: game 7 meltdown\n"
         ]
-        for _, c in convs.iterrows():
+        for i, (_, c) in enumerate(convs.iterrows()):
             length = c["end"] - c["start"]
             hours, mins = divmod(int(length.total_seconds() // 60), 60)
             msgs = self.data.conversation_messages(c["start"], c["end"])
             lines = "\n".join(
-                f"   • {self.names(r['sender'])}: {message_preview(r, 110)} "
+                f"   • {self.names(r['sender'])}: {' '.join(message_preview(r, 110).split())} "
                 f"({r['reaction_count']} reacts)"
                 for _, r in msgs.iterrows()
             )
             jog.append(
                 f"{c['start'].strftime('%Y-%m-%d %H:%M')} "
                 f"({c['start'].strftime('%-I:%M%p').lower()}) – lasted {hours}h {mins}m, "
-                f"{c['effective_participants']:.1f} effective people:\n{lines}"
+                f"{c['effective_participants']:.1f} effective people:\n"
+                + (
+                    f"   opened with {links[(i, 'What happened')]}\n"
+                    if (i, "What happened") in links
+                    else ""
+                )
+                + lines
             )
         self._notes(
             slide,

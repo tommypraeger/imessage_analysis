@@ -300,3 +300,74 @@ def test_paginate_balances_slides():
     assert [i for p in pages for i, _, _ in p] == list(range(7))  # order kept
     assert min(len(p) for p in pages) > 1  # no single straggler
     assert max(loads) <= 6
+
+
+def _tiny_chat(rows, members=("A", "B", "C", "D")):
+    df = pd.DataFrame(
+        rows, columns=["time", "sender", "guid", "replied_to", "reaction_to", "type_"]
+    )
+    df["time"] = pd.to_datetime(df["time"])
+    df["message_type"] = df.pop("type_")
+    df["text"] = "hi"
+    df["type"] = "text/plain"
+    return ChatData(df=df, members=list(members))
+
+
+def test_late_reply_counts_toward_the_conversation_it_answers():
+    rows = [
+        ("2026-05-01 20:00", "A", "g1", None, None, 0),
+        ("2026-05-01 20:01", "B", "g2", None, None, 0),
+        # 3 hours later: an inline reply to g1, then its own reaction
+        ("2026-05-01 23:00", "C", "g3", "g1", None, 0),
+        ("2026-05-01 23:01", "D", "r1", None, "p:0/g3", "love"),
+        # two days later: a reply that's too old to count back
+        ("2026-05-03 20:00", "D", "g4", "g1", None, 0),
+    ]
+    convs = _tiny_chat(rows).conversations(Window.from_spec({}))
+    assert len(convs) == 2  # the 23:00 reply joined the 20:00 conversation
+    first = convs[convs["start"] == pd.Timestamp("2026-05-01 20:00")].iloc[0]
+    assert first["messages"] == 3
+    assert first["late_replies"] == 1
+    assert first["reactions"] == 1
+    assert first["end"] == pd.Timestamp("2026-05-01 20:01")
+    assert (convs["starter"] == "D").sum() == 1  # the stale reply starts its own
+
+
+def test_score_rewards_reactions_and_spread():
+    def conv(t, senders, reacts):
+        day = pd.Timestamp(t)
+        rows = []
+        for i, s in enumerate(senders):
+            rows.append((day + pd.Timedelta(minutes=i), s, f"{t}{i}", None, None, 0))
+        for j in range(reacts):
+            rows.append(
+                (day + pd.Timedelta(minutes=1), "B", f"{t}r{j}", None, f"{t}0", "love")
+            )
+        return rows
+
+    rows = (
+        conv("2026-01-01", "ABCD" * 3, 0)  # everyone, no reactions
+        + conv("2026-01-02", "AB" * 6, 0)  # two-person show, same length
+        + conv("2026-01-03", "ABCD" * 3, 6)  # everyone, reactions
+    )
+    convs = _tiny_chat(rows).conversations(Window.from_spec({}))
+    order = list(convs["start"].dt.day)
+    assert order == [3, 1, 2]
+    assert convs["heat"].iloc[0] > 1 > convs["heat"].iloc[-1]
+
+
+def test_likes_count_half_in_conversation_score():
+    rows = []
+    for day, kind in [("2026-02-01", "like"), ("2026-02-02", "love")]:
+        t = pd.Timestamp(day)
+        for i, s in enumerate("ABCD" * 2):
+            rows.append((t + pd.Timedelta(minutes=i), s, f"{day}{i}", None, None, 0))
+        for j in range(6):
+            rows.append((t, "C", f"{day}r{j}", None, f"{day}0", kind))
+    data = _tiny_chat(rows)
+    convs = data.conversations(Window.from_spec({}))
+    convs.index = convs["start"].dt.day
+    assert (convs["reactions"] == 6).all()  # the table still shows raw counts
+    assert convs.loc[2, "score"] > convs.loc[1, "score"]
+    even = data.conversations(Window.from_spec({}), reaction_weights={"like": 1})
+    assert even["score"].round(9).nunique() == 1
