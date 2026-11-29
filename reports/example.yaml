@@ -267,3 +267,18 @@ slides:
   - type: text
     title: Audience requests
     subtitle: Anything else people want to see
+
+  # Any two per-person stats as labeled dots, with a trend line and each
+  # person's gap from it (here: reactions over expected for how much they text)
+  - type: dot_plot
+    title: Reactions over Expected
+    x:
+      function: messages_sent
+      column: Total messages (excluding reactions)
+      label: Messages sent
+      format: "{:,.0f}"
+    y:
+      function: reactions_received
+      column: Reactions received per message
+      format: "{:.2f}"
+    residuals: true

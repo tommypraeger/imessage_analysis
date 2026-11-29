@@ -29,7 +29,7 @@ from src.report.data import (
     is_attachment,
     message_preview,
 )
-from src.report.render import MARGIN, Deck, Theme
+from src.report.render import MARGIN, Deck, Theme, dot_plot_image
 from src.utils import constants
 
 MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
@@ -158,6 +158,7 @@ class ReportBuilder:
             "table": self.slide_table,
             "line_chart": self.slide_line_chart,
             "scatter": self.slide_scatter,
+            "dot_plot": self.slide_dot_plot,
             "matrix": self.slide_matrix,
             "top_messages": self.slide_top_messages,
             "top_days": self.slide_top_days,
@@ -531,6 +532,62 @@ class ReportBuilder:
             )
         self._caption(slide, entry, {})
         self._notes(slide, entry, window)
+
+    def slide_dot_plot(self, entry, window):
+        """One dot per person: any two stats, with a trend line and how far
+        each person sits above or below it (e.g. reactions over expected)."""
+        import numpy as np
+
+        def axis(spec):
+            table = self._members_table(spec["function"], window)
+            column = resolve_column(table, spec["column"])
+            return table[column].astype(float), spec.get("label") or column
+
+        xs, x_label = axis(entry["x"])
+        ys, y_label = axis(entry["y"])
+        frame = pd.DataFrame({"x": xs, "y": ys}).dropna()
+        frame = frame[frame.index.isin(self.data.members)]
+        fit = None
+        if entry.get("fit", True) and len(frame) >= 3 and frame["x"].nunique() > 1:
+            slope, intercept = np.polyfit(frame["x"], frame["y"], 1)
+            fit = (float(slope), float(intercept))
+            frame["expected"] = slope * frame["x"] + intercept
+            frame["over"] = frame["y"] - frame["expected"]
+            frame = frame.sort_values("over", ascending=False)
+        values = {"gold": self.names(frame.index[0])} if len(frame) else {}
+        slide = self._base(entry, values, title_default="Dot plot")
+        top_y = Inches(1.9 if entry.get("subtitle") else 1.6)
+        left, top, width, height = self.deck.content_box(top_y)
+        if entry.get("caption"):
+            height -= Inches(0.8)
+        slug = re.sub(r"[^a-z0-9]+", "_", str(entry.get("title", "dots")).lower())
+        path = dot_plot_image(
+            [(self.names(m), r["x"], r["y"]) for m, r in frame.iterrows()],
+            os.path.join(self.asset_dir, f"dot_plot_{slug.strip('_')}.png"),
+            self.deck.theme,
+            (width / 914400, height / 914400),
+            x_title=x_label,
+            y_title=y_label,
+            fit=fit,
+            residuals=bool(entry.get("residuals", True)) and fit is not None,
+            x_format=entry["x"].get("format", "{:,.0f}"),
+            y_format=entry["y"].get("format", "{:.2f}"),
+            residual_format=entry.get("residual_format", "{:+.2f}"),
+        )
+        self.deck.image(slide, path, (left, top, width, height))
+        self._caption(slide, entry, values)
+        lines = [f"x = {x_label}; y = {y_label}"]
+        if fit is not None:
+            lines.append(
+                f"Trend line: y = {fit[0]:.6g} × x + {fit[1]:.4g} (least squares). "
+                "Above the line = more than expected for how much they text."
+            )
+            for m, r in frame.iterrows():
+                lines.append(
+                    f"   • {self.names(m)}: {r['y']:.3f} vs {r['expected']:.3f} "
+                    f"expected ({r['over']:+.3f})"
+                )
+        self._notes(slide, entry, window, "\n".join(lines), values)
 
     def slide_scatter(self, entry, window):
         args = dict(entry.get("args") or {})

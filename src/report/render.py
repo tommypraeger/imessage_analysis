@@ -469,3 +469,175 @@ def fmt_value(v) -> str:
             return f"{v:.2f}"
         return f"{v:.4f}" if v else "0"
     return str(v)
+
+
+def dot_plot_image(
+    points: Sequence[Tuple[str, float, float]],
+    path: str,
+    theme: "Theme",
+    size: Tuple[float, float],
+    x_title: str = "",
+    y_title: str = "",
+    fit: Optional[Tuple[float, float]] = None,
+    residuals: bool = False,
+    x_format: str = "{:,.0f}",
+    y_format: str = "{:.2f}",
+    residual_format: str = "{:+.2f}",
+) -> str:
+    """Labeled dots, an optional trend line (slope, intercept) and dotted lines
+    from each dot to it labeled with the gap. Drawn with matplotlib because
+    Keynote drops custom chart labels; size is (width, height) in inches."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib import font_manager
+    from matplotlib.ticker import FuncFormatter
+
+    names = {f.name for f in font_manager.fontManager.ttflist}
+    family = theme.font if theme.font in names else "DejaVu Sans"
+    hexc = lambda h: "#" + h  # noqa: E731
+    accent, muted, text = hexc(theme.accent), hexc(theme.muted), hexc(theme.text)
+    with plt.rc_context({"font.family": family, "font.size": 13}):
+        fig, ax = plt.subplots(figsize=size, dpi=200)
+        xs = [x for _, x, _ in points]
+        ys = [y for _, _, y in points]
+        span_x = (max(xs) - min(xs)) or 1.0
+        span_y = (max(ys) - min(ys)) or 1.0
+        ax.set_xlim(min(xs) - 0.08 * span_x, max(xs) + 0.08 * span_x)
+        ax.set_ylim(min(ys) - 0.12 * span_y, max(ys) + 0.15 * span_y)
+        expected = {}
+        if fit is not None:
+            slope, intercept = fit
+            lo, hi = ax.get_xlim()
+            ax.plot(
+                [lo, hi],
+                [slope * lo + intercept, slope * hi + intercept],
+                color=muted,
+                linewidth=2,
+                zorder=1,
+            )
+            expected = {name: slope * x + intercept for name, x, _ in points}
+            if residuals:
+                for name, x, y in points:
+                    ax.plot(
+                        [x, x],
+                        [expected[name], y],
+                        color=muted,
+                        linewidth=1.3,
+                        linestyle=(0, (1, 2)),
+                        zorder=1,
+                    )
+        ax.scatter(xs, ys, s=110, color=accent, zorder=3)
+
+        # place labels without overlaps: try spots around each dot in order and
+        # keep the first whose box (in pixels) clears everything placed so far
+        fig.canvas.draw()
+        to_px = ax.transData.transform
+        px_per_pt = fig.dpi / 72
+        dot_r = 7 * px_per_pt
+        taken = [
+            (px - dot_r, py - dot_r, px + dot_r, py + dot_r)
+            for px, py in (to_px((x, y)) for _, x, y in points)
+        ]
+        frame = ax.get_window_extent()
+        if expected:
+            # keep labels off the trend line and the dotted gap lines too
+            lo, hi = ax.get_xlim()
+            for k in range(81):
+                lx = lo + (hi - lo) * k / 80
+                px, py = to_px((lx, slope * lx + intercept))
+                taken.append((px - 3, py - 3, px + 3, py + 3))
+            if residuals:
+                for name, x, y in points:
+                    (px, y0), (_, y1) = to_px((x, y)), to_px((x, expected[name]))
+                    taken.append((px - 2, min(y0, y1), px + 2, max(y0, y1)))
+
+        def place(text, anchor, size, weight, color, spots):
+            w = len(text) * size * 0.6 * px_per_pt
+            h = size * 1.3 * px_per_pt
+            px, py = to_px(anchor)
+            chosen = None
+            for dx, dy, ha, va in spots:
+                cx, cy = px + dx * px_per_pt, py + dy * px_per_pt
+                x0 = cx - {"center": w / 2, "right": w, "left": 0}[ha]
+                y0 = cy - {"center": h / 2, "top": h, "bottom": 0}[va]
+                box = (x0, y0, x0 + w, y0 + h)
+                inside = (
+                    box[0] >= frame.x0
+                    and box[2] <= frame.x1
+                    and box[1] >= frame.y0
+                    and box[3] <= frame.y1
+                )
+                clear = all(
+                    box[2] <= t[0] or box[0] >= t[2] or box[3] <= t[1] or box[1] >= t[3]
+                    for t in taken
+                )
+                if chosen is None or (clear and inside):
+                    chosen = (dx, dy, ha, va, box)
+                if clear and inside:
+                    break
+            dx, dy, ha, va, box = chosen
+            taken.append(box)
+            ax.annotate(
+                text,
+                anchor,
+                xytext=(dx, dy),
+                textcoords="offset points",
+                ha=ha,
+                va=va,
+                fontsize=size,
+                fontweight=weight,
+                color=color,
+            )
+
+        around = [
+            (0, 10, "center", "bottom"),
+            (0, -10, "center", "top"),
+            (9, 0, "left", "center"),
+            (-9, 0, "right", "center"),
+            (9, 10, "left", "bottom"),
+            (-9, 10, "right", "bottom"),
+            (9, -10, "left", "top"),
+            (-9, -10, "right", "top"),
+            (0, 24, "center", "bottom"),
+            (0, -24, "center", "top"),
+        ]
+        for name, x, y in points:
+            # put the name on the side away from the trend line when possible
+            below = name in expected and y < expected[name]
+            spots = [around[1], around[0]] + around[2:] if below else around
+            place(name, (x, y), 13, "bold", text, spots)
+        if residuals and expected:
+            beside = [
+                (6, 0, "left", "center"),
+                (-6, 0, "right", "center"),
+                (6, 12, "left", "center"),
+                (-6, 12, "right", "center"),
+                (6, -12, "left", "center"),
+                (-6, -12, "right", "center"),
+                (6, 24, "left", "center"),
+                (-6, 24, "right", "center"),
+                (6, -24, "left", "center"),
+                (-6, -24, "right", "center"),
+            ]
+            for name, x, y in points:
+                gap = y - expected[name]
+                mid = (x, (y + expected[name]) / 2)
+                place(residual_format.format(gap), mid, 11, "normal", muted, beside)
+        ax.xaxis.set_major_formatter(FuncFormatter(lambda v, _: x_format.format(v)))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: y_format.format(v)))
+        ax.set_xlabel(x_title, color=muted, fontsize=14, labelpad=8)
+        ax.set_ylabel(y_title, color=muted, fontsize=14, labelpad=8)
+        ax.grid(axis="y", color="#E5E7EB", linewidth=1)
+        ax.set_axisbelow(True)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+        for side in ("left", "bottom"):
+            ax.spines[side].set_color("#BFC5CD")
+        ax.tick_params(colors=muted, labelsize=12)
+        fig.tight_layout()
+        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+        fig.savefig(path, transparent=False, facecolor="white")
+        plt.close(fig)
+    return path

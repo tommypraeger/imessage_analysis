@@ -389,3 +389,29 @@ def test_conversation_shares_split_each_score(chat_data):
     # options pass through to the same scoring
     heavy = chat_data.conversation_shares(window, heat_power=1.0)
     assert not heavy["score"].equals(shares["score"])
+
+
+def test_dot_plot_draws_trend_and_notes_gaps(chat_data, tmp_path):
+    spec = {
+        "window": {"from": "2026-01-01", "to": "2026-03-31"},
+        "slides": [
+            {
+                "type": "dot_plot",
+                "title": "RoE",
+                "x": {
+                    "function": "messages_sent",
+                    "column": "Total messages (excluding reactions)",
+                },
+                "y": {
+                    "function": "reactions_received",
+                    "column": "Reactions received per message",
+                },
+            }
+        ],
+    }
+    out = tmp_path / "dots.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    slide = Presentation(str(out)).slides[0]
+    assert any(sh.shape_type == 13 for sh in slide.shapes)  # the chart picture
+    notes = (tmp_path / "dots_notes.md").read_text()
+    assert "Trend line" in notes and "expected (" in notes
