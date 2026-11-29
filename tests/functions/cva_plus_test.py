@@ -17,9 +17,9 @@ from tests.testutils import format_param, run_table_test
             [],
             {
                 "Names": ["Alice", "Bob", "Carol"],
-                CVA_PLUS_CATEGORY: [147.39, 111.38, 41.24],
+                CVA_PLUS_CATEGORY: [161.37, 97.4, 41.24],
                 VOLUME_COMPONENT_CATEGORY: [107.72, 109.81, 82.47],
-                EFFICIENCY_COMPONENT_CATEGORY: [187.06, 112.94, 0.0],
+                EFFICIENCY_COMPONENT_CATEGORY: [215.02, 84.98, 0.0],
             },
         ),
     ],
@@ -36,10 +36,16 @@ def test_series_stats_use_best_message_and_positive_hits():
     fn = CVAPlus()
     fn.run(df, parse_fn_args("cva_plus", "table"), get_chat_members(df))
     stats = fn._member_stats_cache["__all__"]
-    # Alice: 2 series, best reaction a love (1.2) on one of them
+    # Alice: 2 series, best reaction a love (1.2) on one of them, scaled by
+    # her audience factor (see test_audience_factor_offsets_who_can_react)
+    fair = fn._audience_factors(
+        fn._original_messages_df, fn._series_stats(fn._original_messages_df)
+    )
     assert stats["Alice"]["message_series"] == 2
-    assert stats["Alice"]["best_reactions_per_series"] == pytest.approx(0.6)
-    assert stats["Alice"]["series_hit_rate"] == pytest.approx(0.5)
+    assert stats["Alice"]["best_reactions_per_series"] == pytest.approx(
+        0.6 * fair["Alice"]
+    )
+    assert stats["Alice"]["series_hit_rate"] == pytest.approx(0.5 * fair["Alice"])
     # Carol's only reaction is a "?" (weight 0): not a hit
     assert stats["Carol"]["series_hit_rate"] == 0
     # conversation value splits the one conversation's score by contribution
@@ -63,3 +69,23 @@ def test_graph_mode_runs_per_period():
     )
     result, _ = CVAPlus().run(df, args, get_chat_members(df))
     assert result["labels"] and result["datasets"]
+
+
+def test_audience_factor_offsets_who_can_react():
+    from tests.testutils import get_chat_members, load_csv, parse_fn_args
+
+    df = load_csv("cva_plus", "basic")
+    fn = CVAPlus()
+    fn.run(df, parse_fn_args("cva_plus", "table"), get_chat_members(df))
+    originals = fn._original_messages_df
+    fair = fn._audience_factors(originals, fn._series_stats(originals))
+    # series: Alice 2, Bob 2, Carol 1. Weighted reactions given to others:
+    # Carol 1.2 (love), Alice 0.5 (like), Bob 0 (question). Rates per series
+    # others sent: Alice 0.5/3, Bob 0, Carol 1.2/4.
+    rate = {"Alice": 0.5 / 3, "Bob": 0.0, "Carol": 0.3}
+    expected = {m: sum(r for g, r in rate.items() if g != m) for m in rate}
+    average = sum(expected.values()) / 3
+    for member in rate:
+        assert fair[member] == pytest.approx(average / expected[member])
+    # Carol's audience (Alice, Bob) is the stingiest, so she's scaled up most
+    assert fair["Carol"] > fair["Alice"] > fair["Bob"]

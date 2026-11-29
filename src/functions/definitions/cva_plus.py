@@ -33,7 +33,9 @@ VOLUME_METRIC_KEYS = [
     "conversations_started",
     "conversation_value",
 ]
-# Efficiency: how well it lands, per series.
+# Efficiency: how well it lands, per series, adjusted for how generous each
+# person's audience is (you can't react to yourself, so heavy reactors face a
+# stingier crowd).
 EFFICIENCY_METRIC_KEYS = [
     "best_reactions_per_series",
     "series_hit_rate",
@@ -164,6 +166,7 @@ class CVAPlus(Function):
         member_names = sorted([str(name) for name in sender_series.unique().tolist()])
 
         series = self._series_stats(originals)
+        audience = self._audience_factors(originals, series)
         conv_value = getattr(self, "_conversation_value", None)
         if conv_value is not None and len(conv_value):
             if time_period is not None and "time_period" in conv_value:
@@ -183,6 +186,7 @@ class CVAPlus(Function):
             else:
                 reactions_received = 0
             n_series, best_total, hits = series.get(member, (0, 0.0, 0))
+            fair = audience.get(member, 1.0)
             stats[member] = {
                 "message_series": float(n_series),
                 "reactions_sent": float(reactions_sent_counts.get(member, 0)),
@@ -190,8 +194,9 @@ class CVAPlus(Function):
                 "conversations_participated": float(member_participation),
                 "conversations_started": float(member_starters),
                 "conversation_value": float(value_by_member.get(member, 0.0)),
-                "best_reactions_per_series": helpers.safe_divide(best_total, n_series),
-                "series_hit_rate": helpers.safe_divide(hits, n_series),
+                "best_reactions_per_series": helpers.safe_divide(best_total, n_series)
+                * fair,
+                "series_hit_rate": helpers.safe_divide(hits, n_series) * fair,
             }
 
         self._member_stats_cache[cache_key] = stats
@@ -238,6 +243,45 @@ class CVAPlus(Function):
             str(member): (int(len(g)), float(g["best"].sum()), int(g["hit"].sum()))
             for member, g in grouped
         }
+
+    @staticmethod
+    def _audience_factors(
+        originals: pd.DataFrame, series: Dict[str, Tuple[int, float, int]]
+    ) -> Dict[str, float]:
+        """member -> how much to scale their efficiency for who can react to them.
+
+        Nobody reacts to their own messages, so a heavy reactor's audience is
+        missing its most generous member while everyone else's includes them.
+        Each person's expected reactions per series is the sum of everyone
+        else's reaction rate (weighted reactions they gave ÷ series sent by
+        others); the factor is the group's average expectation over theirs, so
+        a stingier audience counts up and a more generous one counts down.
+        """
+        if not len(originals) or not series:
+            return {}
+        weights = CVA_REACTION_EFFICIENCY_WEIGHTS
+        given: Dict[str, float] = {}
+        for sender, reactions in zip(
+            originals["sender"], originals["reactions_per_user"]
+        ):
+            if not isinstance(reactions, list):
+                continue
+            for giver, kind in reactions:
+                if giver != sender:
+                    given[giver] = given.get(giver, 0.0) + weights.get(str(kind), 1.0)
+        members = list(series)
+        total_series = sum(n for n, _, _ in series.values())
+        rate = {
+            g: helpers.safe_divide(
+                given.get(g, 0.0), total_series - series.get(g, (0, 0, 0))[0]
+            )
+            for g in members
+        }
+        expected = {m: sum(r for g, r in rate.items() if g != m) for m in members}
+        average = sum(expected.values()) / len(expected)
+        if average <= 0:
+            return {}
+        return {m: (average / e if e > 0 else 1.0) for m, e in expected.items()}
 
     def _normalize_metric(self, values: Dict[str, float]) -> Dict[str, float]:
         if not values:
