@@ -165,6 +165,9 @@ A composite score blending volume and efficiency, with adjustable weights for vo
 
 Conversation scores (shared with the report's conversation slides) are size × spread × √heat: size is messages plus reactions, spread is how many people were effectively involved, and heat is reactions per message compared with that year's norm.
 
+#### Reactions Received Over Expected (RROE)
+A scatter preset (`rroe`, also a report slide) showing who gets more reactions than expected. Each person's reactions per message is first adjusted for their audience: nobody reacts to their own messages, so someone who reacts a lot faces a stingier crowd. A trend line of that against texting volume sets the expectation, and each person's gap to it is their RoE. Options: volume as messages or message series, how strongly to apply the audience adjustment (0 to 1), and a straight-line or log (flattening) trend. The method is documented in `src/utils/reactions_over_expected.py`.
+
 #### Attachments
 This is how many messages are attachments. Attachments are defined as anything that isn't plain text.
 

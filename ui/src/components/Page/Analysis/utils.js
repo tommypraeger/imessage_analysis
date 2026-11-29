@@ -91,8 +91,9 @@ const buildArgs = () => {
     if (s.scatterMode === "preset") {
       if (s.scatterPreset) args["scatter-preset"] = s.scatterPreset;
       if (s.scatterPreset === "rroe") {
-        if (Number.isFinite(s.scatterAlpha)) args["alpha"] = s.scatterAlpha;
-        if (Number.isFinite(s.scatterBeta)) args["beta"] = s.scatterBeta;
+        if (s.scatterRroeVolume) args["rroe-volume"] = s.scatterRroeVolume;
+        if (Number.isFinite(s.scatterRroeAudience)) args["rroe-audience"] = s.scatterRroeAudience;
+        if (s.scatterRroeFit) args["rroe-fit"] = s.scatterRroeFit;
       }
     } else {
       if (s.scatterXFunction) args["x-function"] = s.scatterXFunction;

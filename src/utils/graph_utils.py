@@ -78,6 +78,8 @@ def generate_scatter_image(
     footer_text: Optional[str] = None,
     add_identity_line: bool = False,
     residuals_to_identity: bool = False,
+    trend_fn=None,
+    trend_r2: Optional[float] = None,
 ) -> Dict[str, str]:
     """
     Generate a scatter image under ui/public/analysis and return {imagePath, title, subtitle}.
@@ -86,6 +88,8 @@ def generate_scatter_image(
     - slug: filename/stem for cleanup and saving (e.g., "lfwt")
     - add_regression: overlay best-fit line and append R² to subtitle
     - add_residuals: include residuals subplot below the main chart
+    - trend_fn: a precomputed trend (vectorized x -> y) to draw instead of a
+      fitted straight line; residuals (if add_residuals) are measured to it
     """
     _ensure_images_dir()
     _cleanup_previous_images()
@@ -107,218 +111,157 @@ def generate_scatter_image(
     xs = np.array(xs_list, dtype=float)
     ys = np.array(ys_list, dtype=float)
 
-    # Single-axes layout; residuals (if any) are drawn on the main plot
-    fig, ax_main = plt.subplots(1, 1, figsize=(8, 6))
+    # Same look as the report deck's dot plots (see draw_dots / DOT_STYLE)
+    # fall back to DejaVu for glyphs Helvetica lacks (the ← ↑ → ↓ quadrant arrows)
+    plt.rcParams["font.family"] = [dot_font(), "DejaVu Sans"]
+    muted = DOT_STYLE["muted"]
+    fig, ax_main = plt.subplots(1, 1, figsize=(10, 6.5), layout="constrained")
+    pts = list(zip(labels, xs_list, ys_list))
 
-    # Main scatter plot
-    ax_main.scatter(xs, ys, c="#1f78b4", alpha=0.85, edgecolors="white", linewidths=0.5)
-    # Create text labels with a small offset; keep simple and predictable
-    for i, name in enumerate(labels):
-        t = ax_main.annotate(
-            name,
-            (xs[i], ys[i]),
-            textcoords="offset points",
-            xytext=(5, 5),
-            fontsize=9,
-            color="#111111",
-        )
-        t.set_path_effects(
-            [path_effects.withStroke(linewidth=2, foreground="white", alpha=0.85)]
-        )
-    ax_main.set_xlabel(x_label)
-    ax_main.set_ylabel(y_label)
-    wrapped_title = textwrap.fill(title, width=60)
-    fig.suptitle(wrapped_title, y=0.9, fontsize=14, fontweight="bold")
-    ax_main.grid(True, linestyle=":", alpha=0.4)
-
-    # Optional percentage tick formatting
-    if x_percent:
-        from matplotlib.ticker import FuncFormatter
-
-        ax_main.xaxis.set_major_formatter(FuncFormatter(lambda v, pos: f"{v:.0f}%"))
-    if y_percent:
-        from matplotlib.ticker import FuncFormatter
-
-        ax_main.yaxis.set_major_formatter(FuncFormatter(lambda v, pos: f"{v:.0f}%"))
-
-    # Regression line and residuals
     subtitle_text = subtitle
-    if add_regression and xs.size >= 2:
+    trend = trend_fn
+    r2 = trend_r2
+    if trend is None and add_regression and xs.size >= 2:
         fit = _fit_regression(xs, ys)
         if fit is not None:
             slope, intercept, r2 = fit
-            # Line across data range
-            x_min, x_max = float(xs.min()), float(xs.max())
-            xr = np.array([x_min, x_max], dtype=float)
-            yr = slope * xr + intercept
-            ax_main.plot(xr, yr, color="#e31a1c", linewidth=1.5, label="Best fit")
-            ax_main.legend()
 
-            # Append R^2 to subtitle if present
-            r2_text = _format_r2(r2)
-            if subtitle_text:
-                subtitle_text = f"{subtitle_text} ({r2_text})"
-            else:
-                subtitle_text = r2_text
-            # Optional residuals as vertical dotted lines on main plot
-            if add_residuals:
-                y_pred = slope * xs + intercept
-                for xi, yi, yhat in zip(xs, ys, y_pred):
-                    # Vertical dotted line from predicted (on regression) to actual point
-                    ax_main.plot(
-                        [xi, xi],
-                        [yhat, yi],
-                        linestyle=":",
-                        color="#6b7280",
-                        linewidth=1.0,
-                        alpha=0.9,
-                    )
-                    # Show signed residual next to the line
-                    resid_val = float(yi - yhat)
-                    mid_y = (float(yi) + float(yhat)) / 2.0
-                    _col = "#059669" if resid_val >= 0 else "#b91c1c"
-                    ax_main.annotate(
-                        f"{resid_val:+.2f}",
-                        (xi, mid_y),
-                        textcoords="offset points",
-                        xytext=(-1, 0),
-                        ha="right",
-                        va="center",
-                        fontsize=8,
-                        color=_col,
-                    )
+            def trend(v, slope=slope, intercept=intercept):
+                return slope * np.asarray(v, dtype=float) + intercept
+
+    if trend is not None and r2 is not None:
+        r2_text = _format_r2(r2)
+        subtitle_text = f"{subtitle_text} · {r2_text}" if subtitle_text else r2_text
+
+    def quadrants(ax):
+        """Midlines with directional labels (lfwt)."""
+        texts = []
+        # After initial draw, use current limits to place midlines
+        x_min, x_max = ax.get_xlim()
+        y_min, y_max = ax.get_ylim()
+        x_mid = (x_min + x_max) / 2.0
+        y_mid = (y_min + y_max) / 2.0
+        ax.axvline(x_mid, color="#9ca3af", linestyle="--", linewidth=1.0, alpha=0.8)
+        ax.axhline(y_mid, color="#9ca3af", linestyle="--", linewidth=1.0, alpha=0.8)
+        # Use axes-fraction coords for labels so they hug the edges
+        if x_left_label:
+            texts.append(
+                ax.annotate(
+                    x_left_label,
+                    xy=(0.02, 0.52),
+                    xycoords="axes fraction",
+                    ha="left",
+                    va="center",
+                    fontsize=10,
+                    color="#374151",
+                )
+            )
+        if x_right_label:
+            texts.append(
+                ax.annotate(
+                    x_right_label,
+                    xy=(0.98, 0.52),
+                    xycoords="axes fraction",
+                    ha="right",
+                    va="center",
+                    fontsize=10,
+                    color="#374151",
+                )
+            )
+        if y_top_label:
+            texts.append(
+                ax.annotate(
+                    y_top_label,
+                    xy=(0.5, 0.98),
+                    xycoords="axes fraction",
+                    ha="center",
+                    va="top",
+                    fontsize=10,
+                    color="#374151",
+                )
+            )
+        if y_bottom_label:
+            texts.append(
+                ax.annotate(
+                    y_bottom_label,
+                    xy=(0.5, 0.02),
+                    xycoords="axes fraction",
+                    ha="center",
+                    va="bottom",
+                    fontsize=10,
+                    color="#374151",
+                )
+            )
+
+        return texts
+
+    draw_dots(
+        fig,
+        ax_main,
+        pts,
+        trend=trend,
+        residuals=bool(add_residuals and trend is not None),
+        decorate=quadrants if add_quadrant_axes else None,
+    )
+    note = "\n".join(line.strip() for line in (subtitle_text or "").splitlines())
+    style_dot_axes(ax_main, x_label, y_label, muted, note)
+    fig.suptitle(
+        textwrap.fill(title, width=60),
+        x=0.01,
+        ha="left",
+        fontsize=18,
+        fontweight="bold",
+        color=DOT_STYLE["text"],
+    )
+
+    # Optional percentage tick formatting
+    if x_percent or y_percent:
+        from matplotlib.ticker import FuncFormatter
+
+        if x_percent:
+            ax_main.xaxis.set_major_formatter(FuncFormatter(lambda v, pos: f"{v:.0f}%"))
+        if y_percent:
+            ax_main.yaxis.set_major_formatter(FuncFormatter(lambda v, pos: f"{v:.0f}%"))
 
     # Optional y = x identity line (useful when both axes share units)
     if add_identity_line and xs.size >= 1:
-        # Draw y = x only within the current view box without expanding limits
         x_min, x_max = ax_main.get_xlim()
         y_min, y_max = ax_main.get_ylim()
-        lo = max(x_min, y_min)
-        hi = min(x_max, y_max)
+        lo, hi = max(x_min, y_min), min(x_max, y_max)
         if lo < hi:
-            diag_x = np.array([lo, hi], dtype=float)
             ax_main.plot(
-                diag_x,
-                diag_x,
-                color="#6b7280",
-                linestyle="-.",
-                linewidth=1.0,
-                alpha=0.8,
-                label="y = x",
+                [lo, hi], [lo, hi], color=muted, linestyle="--", linewidth=1.2, zorder=1
             )
-            # Restore original limits to avoid autoscale widening
             ax_main.set_xlim(x_min, x_max)
             ax_main.set_ylim(y_min, y_max)
-            # Only show legend if something else also provided a legend entry
-            handles, labels = ax_main.get_legend_handles_labels()
-            if handles and labels:
-                ax_main.legend()
+        if residuals_to_identity:
+            for xi, yi in zip(xs, ys):
+                ax_main.plot(
+                    [xi, xi],
+                    [xi, yi],
+                    color=muted,
+                    linestyle=(0, (1, 2)),
+                    linewidth=1.3,
+                )
 
-    # Residuals to identity (y = x): draw even if regression is not requested
-    if residuals_to_identity and xs.size >= 1:
-        for xi, yi in zip(xs, ys):
-            yhat = xi  # identity baseline
-            ax_main.plot(
-                [xi, xi],
-                [yhat, yi],
-                linestyle=":",
-                color="#6b7280",
-                linewidth=1.0,
-                alpha=0.9,
-            )
-            resid_val = float(yi - yhat)
-            mid_y = (float(yi) + float(yhat)) / 2.0
-            _col = "#059669" if resid_val >= 0 else "#b91c1c"
-            ax_main.annotate(
-                f"{resid_val:+.2f}",
-                (xi, mid_y),
-                textcoords="offset points",
-                xytext=(-1, 0),
-                ha="right",
-                va="center",
-                fontsize=8,
-                color=_col,
-            )
-
-    # Render subtitle as axes title so it appears beneath the main figure title
-    if subtitle_text:
-        ax_main.set_title(subtitle_text, fontsize=10, color="#374151")
-
-    # Optional quadrant axes drawn at midpoints with directional labels
-    if add_quadrant_axes:
-        # After initial draw, use current limits to place midlines
-        x_min, x_max = ax_main.get_xlim()
-        y_min, y_max = ax_main.get_ylim()
-        x_mid = (x_min + x_max) / 2.0
-        y_mid = (y_min + y_max) / 2.0
-        ax_main.axvline(
-            x_mid, color="#9ca3af", linestyle="--", linewidth=1.0, alpha=0.8
-        )
-        ax_main.axhline(
-            y_mid, color="#9ca3af", linestyle="--", linewidth=1.0, alpha=0.8
-        )
-        # Use axes-fraction coords for labels so they hug the edges
-        if x_left_label:
-            ax_main.annotate(
-                x_left_label,
-                xy=(0.02, 0.52),
-                xycoords="axes fraction",
-                ha="left",
-                va="center",
-                fontsize=10,
-                color="#374151",
-            )
-        if x_right_label:
-            ax_main.annotate(
-                x_right_label,
-                xy=(0.98, 0.52),
-                xycoords="axes fraction",
-                ha="right",
-                va="center",
-                fontsize=10,
-                color="#374151",
-            )
-        if y_top_label:
-            ax_main.annotate(
-                y_top_label,
-                xy=(0.5, 0.98),
-                xycoords="axes fraction",
-                ha="center",
-                va="top",
-                fontsize=10,
-                color="#374151",
-            )
-        if y_bottom_label:
-            ax_main.annotate(
-                y_bottom_label,
-                xy=(0.5, 0.02),
-                xycoords="axes fraction",
-                ha="center",
-                va="bottom",
-                fontsize=10,
-                color="#374151",
-            )
-
-    fig.tight_layout(rect=[0, 0, 1, 0.92])
-
-    # Optional footer text (e.g., date range)
+    # Optional footer text (e.g., date range): top-right, level with the title,
+    # where the constrained layout leaves room (the bottom holds the x label)
     if footer_text:
-        # Bottom-right corner, slightly lower
         fig.text(
             0.995,
-            0.005,
+            0.995,
             footer_text,
             ha="right",
-            va="bottom",
-            fontsize=9,
-            color="#4b5563",
+            va="top",
+            fontsize=10,
+            color=DOT_STYLE["muted"],
         )
 
     # Save image
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
     filename = f"{slug}-{ts}.png"
     filepath = os.path.join(IMAGES_DIR, filename)
-    fig.savefig(filepath, dpi=160)
+    fig.savefig(filepath, dpi=160, facecolor="white")
     plt.close(fig)
 
     return {
@@ -326,3 +269,199 @@ def generate_scatter_image(
         "title": title,
         "subtitle": subtitle_text or "",
     }
+
+
+# --------------------------------------------------------------- dot plots
+# One look for every scatter: the report deck's slides and the website.
+DOT_STYLE = {
+    "font": "Helvetica Neue",
+    "accent": "#2F6FDE",
+    "muted": "#6B7280",
+    "text": "#111111",
+    "grid": "#E5E7EB",
+    "spine": "#BFC5CD",
+}
+
+
+def dot_font(preferred: str = DOT_STYLE["font"]) -> str:
+    """The preferred font if matplotlib can find it, else its default."""
+    from matplotlib import font_manager
+
+    names = {f.name for f in font_manager.fontManager.ttflist}
+    return preferred if preferred in names else "DejaVu Sans"
+
+
+def draw_dots(
+    fig,
+    ax,
+    points,
+    *,
+    trend=None,
+    residuals: bool = False,
+    residual_format: str = "{:+.2f}",
+    accent: str = DOT_STYLE["accent"],
+    muted: str = DOT_STYLE["muted"],
+    text: str = DOT_STYLE["text"],
+    decorate=None,
+) -> None:
+    """Labeled dots, an optional trend (vectorized x -> y) and dotted lines from
+    each dot to it labeled with the gap. Labels are placed so they don't
+    overlap dots, lines or each other.
+
+    decorate: optional callable(ax) -> list of matplotlib Text artists, run once
+    the axis limits are set; name labels steer clear of the text it returns.
+    """
+    points = list(points)
+    if not points:
+        return
+    xs = [x for _, x, _ in points]
+    ys = [y for _, _, y in points]
+    span_x = (max(xs) - min(xs)) or 1.0
+    span_y = (max(ys) - min(ys)) or 1.0
+    ax.set_xlim(min(xs) - 0.08 * span_x, max(xs) + 0.08 * span_x)
+    ax.set_ylim(min(ys) - 0.12 * span_y, max(ys) + 0.15 * span_y)
+    expected = {}
+    if trend is not None:
+        lo, hi = ax.get_xlim()
+        line_x = [lo + (hi - lo) * k / 120 for k in range(121)]
+        if min(xs) > 0:  # curves like log can't extend left of the data
+            line_x = [v for v in line_x if v > 0]
+        ax.plot(
+            line_x,
+            [float(v) for v in trend(line_x)],
+            color=muted,
+            linewidth=2,
+            zorder=1,
+        )
+        expected = {name: float(trend([x])[0]) for name, x, _ in points}
+        if residuals:
+            for name, x, y in points:
+                ax.plot(
+                    [x, x],
+                    [expected[name], y],
+                    color=muted,
+                    linewidth=1.3,
+                    linestyle=(0, (1, 2)),
+                    zorder=1,
+                )
+    ax.scatter(xs, ys, s=110, color=accent, zorder=3)
+
+    # place labels without overlaps: try spots around each dot in order and
+    # keep the first whose box (in pixels) clears everything placed so far
+    extra_text = list(decorate(ax) or []) if decorate else []
+    fig.canvas.draw()
+    to_px = ax.transData.transform
+    px_per_pt = fig.dpi / 72
+    dot_r = 7 * px_per_pt
+    taken = [
+        (px - dot_r, py - dot_r, px + dot_r, py + dot_r)
+        for px, py in (to_px((x, y)) for _, x, y in points)
+    ]
+    frame = ax.get_window_extent()
+    renderer = fig.canvas.get_renderer()
+    for artist in extra_text:
+        bb = artist.get_window_extent(renderer)
+        taken.append((bb.x0, bb.y0, bb.x1, bb.y1))
+    if expected:
+        # keep labels off the trend line and the dotted gap lines too
+        for lx, ly in zip(line_x, trend(line_x)):
+            px, py = to_px((lx, float(ly)))
+            taken.append((px - 3, py - 3, px + 3, py + 3))
+        if residuals:
+            for name, x, y in points:
+                (px, y0), (_, y1) = to_px((x, y)), to_px((x, expected[name]))
+                taken.append((px - 2, min(y0, y1), px + 2, max(y0, y1)))
+
+    def place(text, anchor, size, weight, color, spots):
+        w = len(text) * size * 0.6 * px_per_pt
+        h = size * 1.3 * px_per_pt
+        px, py = to_px(anchor)
+        chosen = None
+        for dx, dy, ha, va in spots:
+            cx, cy = px + dx * px_per_pt, py + dy * px_per_pt
+            x0 = cx - {"center": w / 2, "right": w, "left": 0}[ha]
+            y0 = cy - {"center": h / 2, "top": h, "bottom": 0}[va]
+            box = (x0, y0, x0 + w, y0 + h)
+            inside = (
+                box[0] >= frame.x0
+                and box[2] <= frame.x1
+                and box[1] >= frame.y0
+                and box[3] <= frame.y1
+            )
+            clear = all(
+                box[2] <= t[0] or box[0] >= t[2] or box[3] <= t[1] or box[1] >= t[3]
+                for t in taken
+            )
+            if chosen is None or (clear and inside):
+                chosen = (dx, dy, ha, va, box)
+            if clear and inside:
+                break
+        dx, dy, ha, va, box = chosen
+        taken.append(box)
+        ax.annotate(
+            text,
+            anchor,
+            xytext=(dx, dy),
+            textcoords="offset points",
+            ha=ha,
+            va=va,
+            fontsize=size,
+            fontweight=weight,
+            color=color,
+        )
+
+    around = [
+        (0, 10, "center", "bottom"),
+        (0, -10, "center", "top"),
+        (9, 0, "left", "center"),
+        (-9, 0, "right", "center"),
+        (9, 10, "left", "bottom"),
+        (-9, 10, "right", "bottom"),
+        (9, -10, "left", "top"),
+        (-9, -10, "right", "top"),
+        (0, 24, "center", "bottom"),
+        (0, -24, "center", "top"),
+    ]
+    for name, x, y in points:
+        # put the name on the side away from the trend line when possible
+        below = name in expected and y < expected[name]
+        spots = [around[1], around[0]] + around[2:] if below else around
+        place(name, (x, y), 13, "bold", text, spots)
+    if residuals and expected:
+        beside = [
+            (6, 0, "left", "center"),
+            (-6, 0, "right", "center"),
+            (6, 12, "left", "center"),
+            (-6, 12, "right", "center"),
+            (6, -12, "left", "center"),
+            (-6, -12, "right", "center"),
+            (6, 24, "left", "center"),
+            (-6, 24, "right", "center"),
+            (6, -24, "left", "center"),
+            (-6, -24, "right", "center"),
+        ]
+        for name, x, y in points:
+            gap = y - expected[name]
+            mid = (x, (y + expected[name]) / 2)
+            place(residual_format.format(gap), mid, 11, "normal", muted, beside)
+
+
+def style_dot_axes(
+    ax,
+    x_title: str = "",
+    y_title: str = "",
+    muted: str = DOT_STYLE["muted"],
+    note: str = "",
+):
+    ax.set_xlabel(x_title, color=muted, fontsize=14, labelpad=8)
+    ax.set_ylabel(y_title, color=muted, fontsize=14, labelpad=8)
+    ax.grid(axis="y", color=DOT_STYLE["grid"], linewidth=1)
+    ax.grid(axis="x", visible=False)
+    ax.set_axisbelow(True)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color(DOT_STYLE["spine"])
+    ax.tick_params(colors=muted, labelsize=12)
+    if note:  # e.g. how the trend was fit and its R²
+        ax.set_title(note, loc="left", fontsize=13, color=muted, pad=10)

@@ -30,10 +30,12 @@ const ScatterForm = () => {
       setScatterRegression: s.setScatterRegression,
       scatterResiduals: s.scatterResiduals,
       setScatterResiduals: s.setScatterResiduals,
-      scatterAlpha: s.scatterAlpha,
-      setScatterAlpha: s.setScatterAlpha,
-      scatterBeta: s.scatterBeta,
-      setScatterBeta: s.setScatterBeta,
+      scatterRroeVolume: s.scatterRroeVolume,
+      setScatterRroeVolume: s.setScatterRroeVolume,
+      scatterRroeAudience: s.scatterRroeAudience,
+      setScatterRroeAudience: s.setScatterRroeAudience,
+      scatterRroeFit: s.scatterRroeFit,
+      setScatterRroeFit: s.setScatterRroeFit,
       scatterXFunction: s.scatterXFunction,
       setScatterXFunction: s.setScatterXFunction,
       scatterXCategory: s.scatterXCategory,
@@ -49,17 +51,16 @@ const ScatterForm = () => {
 
   const functionOptions = useMemo(() => getFunctionOptions({ forScatter: true }), []);
 
-  // Local editable text state for alpha/beta to avoid controlled-number quirks
-  const [alphaText, setAlphaText] = useState("");
-  const [betaText, setBetaText] = useState("");
+  // Local editable text state to avoid controlled-number quirks
+  const [audienceText, setAudienceText] = useState("");
 
-  // Initialize local text when preset switches or store values change
   useEffect(() => {
     if (store.scatterPreset === "rroe") {
-      setAlphaText(String(Number.isFinite(store.scatterAlpha) ? store.scatterAlpha : 1));
-      setBetaText(String(Number.isFinite(store.scatterBeta) ? store.scatterBeta : 1));
+      setAudienceText(
+        String(Number.isFinite(store.scatterRroeAudience) ? store.scatterRroeAudience : 1)
+      );
     }
-  }, [store.scatterPreset, store.scatterAlpha, store.scatterBeta]);
+  }, [store.scatterPreset, store.scatterRroeAudience]);
 
   const [xCategories, setXCategories] = useState([]);
   const [yCategories, setYCategories] = useState([]);
@@ -142,50 +143,56 @@ const ScatterForm = () => {
             placeholder="Select preset"
           />
           {store.scatterPreset === "rroe" && (
-            <div className="grid grid-cols-2 gap-2 mt-2">
+            <div className="grid grid-cols-3 gap-2 mt-2">
               <div>
                 <label className="block text-xs text-slate-600 mb-1 flex items-center">
-                  Message-share weight (alpha)
-                  <Tooltip text={"Controls how much a member's share of total messages reduces expected reactions per message. Suggested values: 0.5 (soft), 1.0 (linear), 2.0 (strong)."} />
+                  Volume
+                  <Tooltip text={"What counts as texting volume on the x axis. Message series count a run of texts from one person once, so burst-texters and one-line texters compare fairly."} />
                 </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={alphaText}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setAlphaText(raw);
-                      const v = parseFloat(raw);
-                      if (!Number.isNaN(v)) {
-                        store.setScatterAlpha(v);
-                      }
-                    }}
-                    className="w-full border border-slate-300 rounded px-3 py-2 text-sm"
-                  />
-                </div>
+                <SelectMenu
+                  value={store.scatterRroeVolume}
+                  onChange={(val) => store.setScatterRroeVolume(val)}
+                  options={[
+                    { value: "messages", label: "Messages" },
+                    { value: "series", label: "Message series" },
+                  ]}
+                />
               </div>
               <div>
                 <label className="block text-xs text-slate-600 mb-1 flex items-center">
-                  Reactions-sent weight (beta)
-                  <Tooltip text={"Controls how much a member's share of reactions sent reduces expected reactions per message. Suggested values: 0.5 (soft), 1.0 (linear), 2.0 (strong)."} />
+                  Audience adjustment
+                  <Tooltip text={"Nobody reacts to their own messages, so heavy reactors have a stingier audience. 1 fully corrects for who can react to you, 0 turns it off."} />
                 </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    step={0.1}
-                    value={betaText}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      setBetaText(raw);
-                      const v = parseFloat(raw);
-                      if (!Number.isNaN(v)) {
-                        store.setScatterBeta(v);
-                      }
-                    }}
-                    className="w-full border border-slate-300 rounded px-3 py-2 text-sm"
-                  />
-                </div>
+                <input
+                  type="number"
+                  step={0.1}
+                  min={0}
+                  max={1}
+                  value={audienceText}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setAudienceText(raw);
+                    const v = parseFloat(raw);
+                    if (!Number.isNaN(v)) {
+                      store.setScatterRroeAudience(Math.max(0, Math.min(1, v)));
+                    }
+                  }}
+                  className="w-full border border-slate-300 rounded px-3 py-2 text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-600 mb-1 flex items-center">
+                  Trend
+                  <Tooltip text={"Shape of the expected line. A curve flattens out at high volume, so the busiest texters aren't held to an ever-lower bar."} />
+                </label>
+                <SelectMenu
+                  value={store.scatterRroeFit}
+                  onChange={(val) => store.setScatterRroeFit(val)}
+                  options={[
+                    { value: "linear", label: "Straight line" },
+                    { value: "log", label: "Curve (log)" },
+                  ]}
+                />
               </div>
             </div>
           )}

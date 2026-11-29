@@ -543,16 +543,59 @@ class ReportBuilder:
             column = resolve_column(table, spec["column"])
             return table[column].astype(float), spec.get("label") or column
 
-        xs, x_label = axis(entry["x"])
-        ys, y_label = axis(entry["y"])
-        frame = pd.DataFrame({"x": xs, "y": ys}).dropna()
-        frame = frame[frame.index.isin(self.data.members)]
-        fit = None
-        if entry.get("fit", True) and len(frame) >= 3 and frame["x"].nunique() > 1:
-            slope, intercept = np.polyfit(frame["x"], frame["y"], 1)
-            fit = (float(slope), float(intercept))
-            frame["expected"] = slope * frame["x"] + intercept
-            frame["over"] = frame["y"] - frame["expected"]
+        trend, how, chart_note = None, "", ""
+        if entry.get("preset") == "rroe":
+            from src.utils.reactions_over_expected import reactions_over_expected
+
+            roe = reactions_over_expected(
+                self.data.window_df(window),
+                self.data.members,
+                volume=entry.get("volume", "messages"),
+                audience=float(entry.get("audience", 1.0)),
+                fit=entry.get("trend", "linear"),
+            )
+            frame = roe.table.rename(columns={"volume": "x", "adjusted": "y"})
+            trend, x_label, y_label = roe.trend, roe.volume_label, roe.y_label
+            chart_note = f"{roe.description} · R² = {roe.r2:.2f}"
+            entry = {
+                **entry,
+                "x": {"format": "{:,.0f}", **(entry.get("x") or {})},
+                "y": {"format": "{:.2f}", **(entry.get("y") or {})},
+            }
+            x_label = entry["x"].get("label", x_label)
+            y_label = entry["y"].get("label", y_label)
+            how = (
+                f"Reactions Received Over Expected: {roe.description} (R² {roe.r2:.2f}). "
+                "Each person's reactions per "
+                f"{'message' if entry.get('volume', 'messages') == 'messages' else 'series'}"
+                " is scaled for how generous their audience is (nobody reacts to "
+                "their own messages, so heavy reactors face a stingier crowd), then "
+                "compared with the trend for how much they text."
+            )
+        else:
+            xs, x_label = axis(entry["x"])
+            ys, y_label = axis(entry["y"])
+            frame = pd.DataFrame({"x": xs, "y": ys}).dropna()
+            frame = frame[frame.index.isin(self.data.members)]
+            fits = len(frame) >= 3 and frame["x"].nunique() > 1
+            if entry.get("fit", True) and fits:
+                slope, intercept = np.polyfit(frame["x"], frame["y"], 1)
+
+                def trend(v, slope=float(slope), intercept=float(intercept)):
+                    return slope * np.asarray(v, dtype=float) + intercept
+
+                frame["expected"] = trend(frame["x"])
+                frame["over"] = frame["y"] - frame["expected"]
+                y, e = frame["y"], frame["expected"]
+                total = ((y - y.mean()) ** 2).sum()
+                r2 = 1 - ((y - e) ** 2).sum() / total if total > 0 else 0.0
+                chart_note = f"trend line · R² = {r2:.2f}"
+                how = (
+                    f"Trend line: y = {slope:.6g} × x + {intercept:.4g} (least "
+                    "squares). Above the line = more than expected."
+                )
+            frame = frame[frame.index.isin(self.data.members)]
+        if trend is not None:
             frame = frame.sort_values("over", ascending=False)
         values = {"gold": self.names(frame.index[0])} if len(frame) else {}
         slide = self._base(entry, values, title_default="Dot plot")
@@ -568,20 +611,18 @@ class ReportBuilder:
             (width / 914400, height / 914400),
             x_title=x_label,
             y_title=y_label,
-            fit=fit,
-            residuals=bool(entry.get("residuals", True)) and fit is not None,
+            trend=trend,
+            residuals=bool(entry.get("residuals", True)) and trend is not None,
             x_format=entry["x"].get("format", "{:,.0f}"),
             y_format=entry["y"].get("format", "{:.2f}"),
             residual_format=entry.get("residual_format", "{:+.2f}"),
+            note=chart_note if entry.get("show_fit", True) else "",
         )
         self.deck.image(slide, path, (left, top, width, height))
         self._caption(slide, entry, values)
         lines = [f"x = {x_label}; y = {y_label}"]
-        if fit is not None:
-            lines.append(
-                f"Trend line: y = {fit[0]:.6g} × x + {fit[1]:.4g} (least squares). "
-                "Above the line = more than expected for how much they text."
-            )
+        if trend is not None:
+            lines.append(how)
             for m, r in frame.iterrows():
                 lines.append(
                     f"   • {self.names(m)}: {r['y']:.3f} vs {r['expected']:.3f} "

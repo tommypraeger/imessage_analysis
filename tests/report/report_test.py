@@ -415,3 +415,17 @@ def test_dot_plot_draws_trend_and_notes_gaps(chat_data, tmp_path):
     assert any(sh.shape_type == 13 for sh in slide.shapes)  # the chart picture
     notes = (tmp_path / "dots_notes.md").read_text()
     assert "Trend line" in notes and "expected (" in notes
+
+
+def test_dot_plot_rroe_preset_uses_shared_model(chat_data, tmp_path):
+    spec = {
+        "window": {"from": "2026-01-01", "to": "2026-03-31"},
+        "slides": [
+            {"type": "dot_plot", "title": "RROE", "preset": "rroe", "trend": "log"}
+        ],
+    }
+    out = tmp_path / "rroe.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    notes = (tmp_path / "rroe_notes.md").read_text()
+    assert "Reactions Received Over Expected: log trend vs messages" in notes
+    assert "audience" in notes

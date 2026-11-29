@@ -162,204 +162,41 @@ def _compute_points_lfwt(
     return points, title, subtitle, slug, x_label, y_label
 
 
-def _aggregate_rroe_inputs(df: pd.DataFrame, members: List[str]):
-    """Gather per-member aggregates for RROE in a descriptive way.
+def _run_rroe(
+    df: pd.DataFrame, args, chat_members: List[str], footer_text: str = ""
+) -> Dict[str, str]:
+    """Reactions Received Over Expected: audience-adjusted reactions per message
+    (or series) against volume, with a trend line and each member's gap to it.
+    See src/utils/reactions_over_expected.py."""
+    from src.utils.reactions_over_expected import reactions_over_expected
 
-    Returns a tuple:
-      originals_df, total_reactions_sent, messages_per_member, reactions_received_per_member,
-      reactions_sent_by_member, total_messages
-    """
-    originals_df = helpers.add_reactions_for_each_message(df)
-
-    # Total reaction rows in dataset
-    msg_type = df["message_type"].astype("string")
-    is_reaction = msg_type.isin(constants.REACTION_TYPES)
-    total_reactions_sent = int(is_reaction.sum())
-
-    # Per-member message counts (non-reaction originals) and reactions received
-    messages_per_member: Dict[str, int] = {}
-    reactions_received_per_member: Dict[str, int] = {}
-    for name in members:
-        own_originals = originals_df[originals_df["sender"] == name]
-        messages_per_member[name] = int(len(own_originals))
-        reactions_received_per_member[name] = int(own_originals["reaction_count"].sum())
-
-    # Reactions sent per member (from reaction rows only)
-    reactions_sent_by_member: Dict[str, int] = (
-        df[is_reaction].groupby("sender").size().astype(int).to_dict()
+    audience = getattr(args, "rroe_audience", None)
+    roe = reactions_over_expected(
+        df,
+        chat_members,
+        volume=getattr(args, "rroe_volume", None) or "messages",
+        audience=1.0 if audience is None else float(audience),
+        fit=getattr(args, "rroe_fit", None) or "linear",
+        minutes_threshold=getattr(args, "minutes_threshold", None),
     )
-
-    total_messages = int(len(originals_df))
-    return (
-        originals_df,
-        total_reactions_sent,
-        messages_per_member,
-        reactions_received_per_member,
-        reactions_sent_by_member,
-        total_messages,
-    )
-
-
-def _scale_expected_to_match_actual_mean(
-    expected_values_list: List[float],
-    actual_values_list: List[float],
-    message_counts_by_member: Dict[str, int],
-    member_order: List[str],
-) -> List[float]:
-    """
-    Make the expected scale comparable to the observed (actual) scale by multiplying all
-    expected values by a single scalar so that the group mean of expected matches the
-    group mean of actual.
-
-    Why: The baseline formula gives relative expectations. A single scalar preserves
-    relative differences between members while lining up expected and actual magnitudes.
-
-    Implementation:
-    - Consider only members who have at least one original message; otherwise the mean
-      would be skewed by empty participants.
-    - k = mean(actual) / mean(expected) over those members
-    - Return expected_scaled_i = k * expected_i
-    """
-    nonzero_mask = [message_counts_by_member.get(name, 0) > 0 for name in member_order]
-    if not any(nonzero_mask):
-        return expected_values_list
-
-    expected_included = [
-        v for v, include in zip(expected_values_list, nonzero_mask) if include
-    ]
-    actual_included = [
-        v for v, include in zip(actual_values_list, nonzero_mask) if include
-    ]
-    if not expected_included:
-        return expected_values_list
-
-    expected_mean = sum(expected_included) / len(expected_included)
-    actual_mean = (
-        sum(actual_included) / len(actual_included) if actual_included else 0.0
-    )
-    if expected_mean <= 0:
-        return expected_values_list
-
-    k = actual_mean / expected_mean
-    return [v * k for v in expected_values_list]
-
-
-def _clamp_share(value: float, eps: float = 1e-6) -> float:
-    """Clamp a proportion into (eps, 1-eps) to avoid edge behaviour in powers."""
-    return max(eps, min(1 - eps, value))
-
-
-def _compute_points_rroe(
-    df: pd.DataFrame, args, chat_members: List[str]
-) -> Tuple[List[Tuple[str, float, float]], str, str, str, str, str]:
-    """
-    Compute scatter points for the RROE preset.
-
-    Returns (points, title, subtitle, slug, x_label, y_label) where:
-    - points: list of (member_name, expected_per_message, actual_per_message)
-      • actual_per_message = reactions_received_on_member_messages / original_messages_sent
-      • expected_per_message = a smooth baseline: (1 - message_share)^alpha * (1 - reaction_sent_share)^beta,
-        scaled afterward so its mean matches the mean of actual_per_message.
-    """
-    title = "Reactions Received Over Expected (rroe)"
-    subtitle = "actual vs expected reactions per message"
-    slug = "rroe"
-    x_label = "Expected reactions per message"
-    y_label = "Actual reactions per message"
-    (
-        originals_df,
-        total_reactions_sent,
-        messages_per_member,
-        reactions_received_per_member,
-        reactions_sent_by_member,
-        total_original_messages,
-    ) = _aggregate_rroe_inputs(df, chat_members)
-
-    # If no messages or no reactions are present, return zeros
-    if total_original_messages == 0 or total_reactions_sent == 0:
-        zero_points = [(name, 0.0, 0.0) for name in chat_members]
-        return (zero_points, title, subtitle, slug, x_label, y_label)
-
-    # Parameters for the baseline (intentionally simple and smooth)
-    # Allow frontend-configured smoothing exponents; default preserves prior behavior
-    alpha = float(getattr(args, "alpha", 1) or 1)  # weight for (1 - message_share)
-    beta = float(getattr(args, "beta", 1) or 1)  # weight for (1 - reaction_sent_share)
-
-    # Compute per-member actuals and expected baseline
-    actual_values_list: List[float] = []
-    expected_values_list: List[float] = []
-    member_order: List[str] = []
-
-    for name in chat_members:
-        messages_sent = messages_per_member.get(name, 0)
-        reactions_sent = int(reactions_sent_by_member.get(name, 0))
-
-        # Shares of group totals (clamped to avoid 0 or 1 exactly)
-        message_share = _clamp_share(
-            (messages_sent / total_original_messages)
-            if total_original_messages > 0
-            else 0.0
-        )
-        reaction_sent_share = _clamp_share(
-            (reactions_sent / total_reactions_sent) if total_reactions_sent > 0 else 0.0
-        )
-
-        attention_factor = (1.0 - message_share) ** alpha
-        supply_factor = (1.0 - reaction_sent_share) ** beta
-        # We omit the base scale here and rely on the subsequent scaling step to
-        # align expected to actual magnitudes, keeping only relative effects.
-        expected_values_list.append(attention_factor * supply_factor)
-
-        actual_values_list.append(
-            helpers.safe_divide(
-                reactions_received_per_member.get(name, 0), messages_sent
-            )
-        )
-        member_order.append(name)
-
-    # Normalize expected to match actual means (over members with at least one message)
-    expected_values_list = _scale_expected_to_match_actual_mean(
-        expected_values_list, actual_values_list, messages_per_member, member_order
-    )
-
-    # Build points preserving the member order
     points = [
-        (n, x, y)
-        for n, x, y in zip(member_order, expected_values_list, actual_values_list)
+        (name, row["volume"], row["adjusted"]) for name, row in roe.table.iterrows()
     ]
-
-    return points, title, subtitle, slug, x_label, y_label
+    return generate_scatter_image(
+        points,
+        x_label=roe.volume_label,
+        y_label=roe.y_label,
+        title="Reactions Received Over Expected (RROE)",
+        subtitle=roe.description,
+        slug="rroe",
+        add_residuals=True,
+        trend_fn=roe.trend,
+        trend_r2=roe.r2,
+        footer_text=footer_text or None,
+    )
 
 
 def run_scatter(df: pd.DataFrame, args, chat_members: List[str]) -> Dict[str, str]:
-    # Determine mode: preset or custom
-    preset_lower = (getattr(args, "scatter_preset", None) or "").lower()
-    if preset_lower:
-        if preset_lower == "lfwt":
-            points, title, subtitle, slug, x_label, y_label = _compute_points_lfwt(
-                df, args, chat_members
-            )
-        elif preset_lower == "rroe":
-            points, title, subtitle, slug, x_label, y_label = _compute_points_rroe(
-                df, args, chat_members
-            )
-        else:
-            raise ValueError(f"Unknown scatter preset: {preset_lower}")
-    else:
-        # Custom X/Y metrics from functions/categories
-        if not (
-            getattr(args, "x_function", None)
-            and getattr(args, "x_category", None)
-            and getattr(args, "y_function", None)
-            and getattr(args, "y_category", None)
-        ):
-            raise ValueError(
-                "Custom scatter requires x-function, x-category, y-function, and y-category"
-            )
-        points, title, subtitle, slug, x_label, y_label = _compute_points_custom(
-            df, args, chat_members
-        )
-
     # Compute date range text: prefer explicit args; fallback to df time bounds
     def _fmt_date(d):
         try:
@@ -376,6 +213,32 @@ def run_scatter(df: pd.DataFrame, args, chat_members: List[str]) -> Dict[str, st
     except Exception:
         end_dt = pd.to_datetime(df["time"].max())
     date_range_text = f"Date range: {_fmt_date(start_dt)} — {_fmt_date(end_dt)}"
+
+    # Determine mode: preset or custom
+    preset_lower = (getattr(args, "scatter_preset", None) or "").lower()
+    if preset_lower:
+        if preset_lower == "lfwt":
+            points, title, subtitle, slug, x_label, y_label = _compute_points_lfwt(
+                df, args, chat_members
+            )
+        elif preset_lower == "rroe":
+            return _run_rroe(df, args, chat_members, footer_text=date_range_text)
+        else:
+            raise ValueError(f"Unknown scatter preset: {preset_lower}")
+    else:
+        # Custom X/Y metrics from functions/categories
+        if not (
+            getattr(args, "x_function", None)
+            and getattr(args, "x_category", None)
+            and getattr(args, "y_function", None)
+            and getattr(args, "y_category", None)
+        ):
+            raise ValueError(
+                "Custom scatter requires x-function, x-category, y-function, and y-category"
+            )
+        points, title, subtitle, slug, x_label, y_label = _compute_points_custom(
+            df, args, chat_members
+        )
 
     # Generate image
     return generate_scatter_image(
@@ -398,7 +261,5 @@ def run_scatter(df: pd.DataFrame, args, chat_members: List[str]) -> Dict[str, st
         y_bottom_label=("Walker ↓" if preset_lower == "lfwt" else None),
         y_top_label=("Talker ↑" if preset_lower == "lfwt" else None),
         footer_text=date_range_text,
-        add_identity_line=(preset_lower == "rroe")
-        or getattr(args, "scatter_identity", False),
-        residuals_to_identity=(preset_lower == "rroe"),
+        add_identity_line=getattr(args, "scatter_identity", False),
     )
