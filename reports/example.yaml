@@ -268,6 +268,13 @@ slides:
     title: Audience requests
     subtitle: Anything else people want to see
 
+  # Who reacts by typing ("lmao", "facts", 🥹) instead of tapping a tapback.
+  # Only shown here: typed reactions never count as reactions in other stats.
+  - type: text_reactions
+    title: Typed Reactions
+    # rank_by: Typed %     # or Typed, Laughs, Agrees, Love, Received
+    # media: true          # also count a bare photo/GIF sent as an inline reply
+
   # Reactions Received Over Expected: same model as the website's rroe preset
   # (src/utils/reactions_over_expected.py)
   - type: dot_plot

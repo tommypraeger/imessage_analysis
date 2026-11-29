@@ -159,6 +159,7 @@ class ReportBuilder:
             "line_chart": self.slide_line_chart,
             "scatter": self.slide_scatter,
             "dot_plot": self.slide_dot_plot,
+            "text_reactions": self.slide_text_reactions,
             "matrix": self.slide_matrix,
             "top_messages": self.slide_top_messages,
             "top_days": self.slide_top_days,
@@ -628,6 +629,102 @@ class ReportBuilder:
                     f"   • {self.names(m)}: {r['y']:.3f} vs {r['expected']:.3f} "
                     f"expected ({r['over']:+.3f})"
                 )
+        self._notes(slide, entry, window, "\n".join(lines), values)
+
+    def slide_text_reactions(self, entry, window):
+        """Who reacts by typing ("lmao", "facts", 🥹) instead of tapping a tapback.
+
+        Shown on its own; typed reactions never count as reactions elsewhere.
+        """
+        from src.utils.text_reactions import find_text_reactions
+
+        df = self.data.window_df(window)
+        members = list(self.data.members)
+        found = find_text_reactions(df, media=bool(entry.get("media", False)))
+        found = found[found["sender"].isin(members)]
+        mt = df["message_type"].astype(str)
+        tapbacks = df[mt.isin(constants.REACTION_TYPES)].groupby("sender").size()
+
+        def go_to(texts):
+            if not len(texts):
+                return ""
+            # "lmaoooo" and "LMAO" are the same reaction
+            norm = texts.str.lower().str.strip(" !.")
+            norm = norm.str.replace(r"(.)\1{2,}", r"\1", regex=True)  # lmaooo
+            norm = norm.str.replace(r"(.)\1+$", r"\1", regex=True)  # lmaoo, yess
+            return norm.value_counts().index[0]
+
+        by = found.groupby("sender")
+        kinds = found.pivot_table(
+            index="sender", columns="kind", values="text", aggfunc="count"
+        )
+        frame = pd.DataFrame(index=members)
+        frame["Typed"] = by.size()
+        for label, cols in (
+            ("Laughs", ["laugh"]),
+            ("Agrees", ["agree"]),
+            ("Love", ["love"]),
+            ("Other", ["hype", "shock", "emoji", "media"]),
+        ):
+            present = [c for c in cols if c in kinds.columns]
+            frame[label] = kinds[present].sum(axis=1) if present else 0
+        frame["Tapbacks"] = tapbacks
+        frame = frame.fillna(0).astype(int)
+        total = frame["Typed"] + frame["Tapbacks"]
+        frame["Typed %"] = (frame["Typed"] / total.replace(0, 1)) * 100
+        frame["Received"] = (
+            found.groupby("target_sender").size().reindex(members).fillna(0).astype(int)
+        )
+        frame["Go-to"] = [
+            go_to(by.get_group(m)["text"]) if m in by.groups else "" for m in members
+        ]
+
+        rank_by = resolve_column(frame, entry.get("rank_by", "Typed"))
+        frame = frame.sort_values(rank_by, ascending=False)
+        places = podium(frame[rank_by].astype(float))
+        values = place_values(
+            [Placing(p.rank, self.names(p.name), p.value) for p in places]
+        )
+        frame.index = [self.names(m) for m in frame.index]
+        if entry.get("columns"):
+            frame = frame[[resolve_column(frame, c) for c in entry["columns"]]]
+        slide = self._base(entry, values, title_default="Typed Reactions")
+        box = self.deck.content_box(Inches(1.9 if entry.get("subtitle") else 1.7))
+        if entry.get("caption"):
+            box = (box[0], box[1], box[2], box[3] - Inches(0.8))
+        self.deck.table(
+            slide,
+            frame,
+            box,
+            highlight=rank_by,
+            font_size=entry.get("font_size"),
+            formats={
+                "Typed %": "{:.0f}%",
+                **(entry.get("formats") or {}),
+            },
+            widths=(
+                None
+                if entry.get("columns")
+                else [0.16, 0.09, 0.09, 0.09, 0.08, 0.08, 0.11, 0.1, 0.1, 0.1]
+            ),
+        )
+        self._caption(slide, entry, values)
+        lines = [
+            "Typed reactions: a short text (3 words or fewer) reacting to someone "
+            "else's message. Laughs (lmao, lol, 😂, 💀), agreement (facts, ^, yes — "
+            "not when answering a question) and love (🥹, aww) count when sent within "
+            "3 minutes of the other person's message; hype/shock/other emoji (LFG, "
+            "wow, scenes) only as an inline reply, since in live chats they're usually "
+            "about the game. Shown on this slide only — they don't count as reactions "
+            "anywhere else. Typed % = typed ÷ (typed + tapbacks sent). Received = typed "
+            "reactions to their messages. Go-to = their most common typed reaction.",
+            "",
+        ]
+        for m in frame.index[:8]:
+            member = next((x for x in members if self.names(x) == m), m)
+            if member in by.groups:
+                sample = by.get_group(member)["text"].head(5).tolist()
+                lines.append(f"   • {m}: " + " / ".join(sample))
         self._notes(slide, entry, window, "\n".join(lines), values)
 
     def slide_scatter(self, entry, window):

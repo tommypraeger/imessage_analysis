@@ -429,3 +429,19 @@ def test_dot_plot_rroe_preset_uses_shared_model(chat_data, tmp_path):
     notes = (tmp_path / "rroe_notes.md").read_text()
     assert "Reactions Received Over Expected: log trend vs messages" in notes
     assert "audience" in notes
+
+
+def test_text_reactions_slide_leaves_data_alone(chat_data, tmp_path):
+    before = len(chat_data.df)
+    spec = {
+        "window": {"from": "2026-01-01", "to": "2026-03-31"},
+        "slides": [{"type": "text_reactions", "title": "Typed"}],
+    }
+    out = tmp_path / "typed.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    table = next(
+        sh.table for sh in Presentation(str(out)).slides[0].shapes if sh.has_table
+    )
+    headers = [table.cell(0, c).text for c in range(len(table.columns))]
+    assert headers[:2] == ["Names", "Typed ▼"] and "Go-to" in headers
+    assert len(chat_data.df) == before
