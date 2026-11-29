@@ -793,8 +793,15 @@ class ReportBuilder:
             max_minutes=float(entry.get("max_minutes", 5)),
         )
         asked = q.groupby("asker").size().reindex(members).fillna(0).astype(int)
-        order = asked.sort_values(ascending=False).index.tolist()
         answered = q.dropna(subset=["answered_by"])
+        got = answered.groupby("asker").size().reindex(members).fillna(0)
+        # rows (and columns, so the blank diagonal lines up) follow rank_by,
+        # and the ▼ / bold mark that same column
+        rank_by = "Total" if str(entry.get("rank_by", "Asked")) == "Total" else "Asked"
+        order = (got if rank_by == "Total" else asked).sort_values(
+            ascending=False, kind="stable"
+        )
+        order = order.index.tolist()
         grid = pd.crosstab(answered["asker"], answered["answered_by"]).reindex(
             index=order, columns=order, fill_value=0
         )
@@ -832,7 +839,7 @@ class ReportBuilder:
             slide,
             grid,
             (left, top, width, height),
-            highlight=entry.get("highlight", "Total"),
+            highlight=rank_by,
             index_label=grid.index.name,
             font_size=entry.get("font_size", 13),
             widths=widths,

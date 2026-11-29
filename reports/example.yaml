@@ -289,6 +289,7 @@ slides:
   - type: questions
     title: Ask the chat
     subtitle: "{questions} questions, {rate} answered"
+    # rank_by: Asked     # or Total (answered questions); sorts rows, marks column
     # max_ahead: 3       # answer = someone else within this many messages…
     # max_minutes: 5     # …and this many minutes (or an inline reply)
     caption: Rhetorical questions count, and the next person to talk gets credit.

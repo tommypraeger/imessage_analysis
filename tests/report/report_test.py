@@ -518,7 +518,13 @@ def test_questions_slide_grid_totals_add_up(chat_data, tmp_path):
     headers = [table.cell(0, c).text for c in range(len(table.columns))]
     last = len(table.rows) - 1
     assert table.cell(last, 0).text == "Total"
-    total = table.cell(last, headers.index("Total ▼")).text.replace(",", "")
-    asked = table.cell(last, headers.index("Asked")).text.replace(",", "")
+    assert "Asked ▼" in headers and "Total" in headers  # marks the sort column
+    total = table.cell(last, headers.index("Total")).text.replace(",", "")
+    asked = table.cell(last, headers.index("Asked ▼")).text.replace(",", "")
+    rows = [
+        int(table.cell(r, headers.index("Asked ▼")).text.replace(",", ""))
+        for r in range(1, last)
+    ]
+    assert rows == sorted(rows, reverse=True)
     assert int(total) == q["answered_by"].notna().sum()
     assert int(asked) == len(q)
