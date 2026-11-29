@@ -318,8 +318,14 @@ def draw_dots(
     ys = [y for _, _, y in points]
     span_x = (max(xs) - min(xs)) or 1.0
     span_y = (max(ys) - min(ys)) or 1.0
-    ax.set_xlim(min(xs) - 0.08 * span_x, max(xs) + 0.08 * span_x)
-    ax.set_ylim(min(ys) - 0.12 * span_y, max(ys) + 0.15 * span_y)
+    x_lo, y_lo = min(xs) - 0.08 * span_x, min(ys) - 0.12 * span_y
+    # counts and rates can't be negative: don't pad an axis below zero
+    if min(xs) >= 0:
+        x_lo = max(x_lo, 0)
+    if min(ys) >= 0:
+        y_lo = max(y_lo, 0)
+    ax.set_xlim(x_lo, max(xs) + 0.08 * span_x)
+    ax.set_ylim(y_lo, max(ys) + 0.15 * span_y)
     expected = {}
     if trend is not None:
         lo, hi = ax.get_xlim()
@@ -344,7 +350,8 @@ def draw_dots(
                     linestyle=(0, (1, 2)),
                     zorder=1,
                 )
-    ax.scatter(xs, ys, s=110, color=accent, zorder=3)
+    # clip_on=False so a dot sitting on a zero axis isn't cut in half
+    ax.scatter(xs, ys, s=110, color=accent, zorder=3, clip_on=False)
 
     # place labels without overlaps: try spots around each dot in order and
     # keep the first whose box (in pixels) clears everything placed so far
