@@ -17,8 +17,8 @@ from tests.testutils import format_param, run_table_test
             [],
             {
                 "Names": ["Alice", "Bob", "Carol"],
-                CVA_PLUS_CATEGORY: [161.37, 97.4, 41.24],
-                VOLUME_COMPONENT_CATEGORY: [107.72, 109.81, 82.47],
+                CVA_PLUS_CATEGORY: [162.45, 98.78, 38.76],
+                VOLUME_COMPONENT_CATEGORY: [109.89, 112.58, 77.53],
                 EFFICIENCY_COMPONENT_CATEGORY: [215.02, 84.98, 0.0],
             },
         ),

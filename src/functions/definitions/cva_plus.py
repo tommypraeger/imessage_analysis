@@ -28,7 +28,6 @@ CVA_REACTION_EFFICIENCY_WEIGHTS = {
 VOLUME_METRIC_KEYS = [
     "message_series",
     "reactions_sent",
-    "reactions_received",
     "conversations_participated",
     "conversations_started",
     "conversation_value",
@@ -42,8 +41,9 @@ EFFICIENCY_METRIC_KEYS = [
 ]
 CVA_METRIC_WEIGHTS = {
     "message_series": 1.0,
-    "reactions_sent": 0.75,
-    "reactions_received": 0.75,
+    # reacting is participation only volume sees; reactions received are left
+    # to efficiency, which scores them per series and audience-adjusted
+    "reactions_sent": 0.4,
     "conversations_participated": 0.75,
     # who sends the first message after a lull is noisy; conversation_value
     # credits whoever actually carried each conversation instead
@@ -147,7 +147,6 @@ class CVAPlus(Function):
         if time_period is not None and "time_period" in originals.columns:
             originals = originals[originals["time_period"] == time_period]
         originals = originals[originals["sender"].notna()].copy()
-        originals_groups = {name: group for name, group in originals.groupby("sender")}
 
         (
             participants_by_conv,
@@ -180,17 +179,11 @@ class CVAPlus(Function):
             member_starters = sum(
                 1 for starter in starter_by_conv.values() if starter == member
             )
-            originals_group = originals_groups.get(member)
-            if originals_group is not None and len(originals_group):
-                reactions_received = int(originals_group["reaction_count"].sum())
-            else:
-                reactions_received = 0
             n_series, best_total, hits = series.get(member, (0, 0.0, 0))
             fair = audience.get(member, 1.0)
             stats[member] = {
                 "message_series": float(n_series),
                 "reactions_sent": float(reactions_sent_counts.get(member, 0)),
-                "reactions_received": float(reactions_received),
                 "conversations_participated": float(member_participation),
                 "conversations_started": float(member_starters),
                 "conversation_value": float(value_by_member.get(member, 0.0)),
