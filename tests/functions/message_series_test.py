@@ -246,3 +246,38 @@ def test_graph(csv, fn_args, category, graph_individual, expected_result):
         graph_individual,
         expected_result,
     )
+
+
+def test_reactions_do_not_start_or_split_series():
+    import pandas as pd
+
+    from src.functions.definitions.message_series import (
+        add_message_series_columns,
+        message_series_count_by_sender,
+    )
+
+    t0 = pd.Timestamp("2026-01-01 12:00")
+    rows = [
+        ("A", "text", "a1", None),
+        ("B", "love", "r1", "p:0/a1"),  # B reacts to A...
+        ("B", "text", "b1", None),  # ...then texts: one series for B
+        ("A", "text", "a2", None),
+        ("B", "laugh", "r2", "p:0/a2"),  # B reacts mid-run of A's texts
+        ("A", "text", "a3", None),  # still A's same series
+    ]
+    df = pd.DataFrame(
+        [
+            {
+                "time": t0 + pd.Timedelta(minutes=i),
+                "sender": s,
+                "message_type": mt,
+                "guid": g,
+                "reaction_to": rt,
+                "text": "x",
+            }
+            for i, (s, mt, g, rt) in enumerate(rows)
+        ]
+    )
+    # the function and CVA+ annotate the full stream (reactions included) first
+    df = add_message_series_columns(df)
+    assert message_series_count_by_sender(df) == {"A": 2, "B": 1}

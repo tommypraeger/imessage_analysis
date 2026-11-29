@@ -1,3 +1,5 @@
+import pandas as pd
+
 from src.functions import Function
 from src.utils import constants, helpers
 
@@ -9,9 +11,19 @@ percent_series_category = "Percent of total message series"
 def add_message_series_columns(df, minutes_threshold=None):
     """Annotate df with conversation and message-series markers."""
     df = helpers.compute_conversation_columns(df, minutes_threshold=minutes_threshold)
-    is_new_series = df["sender"].ne(df["sender"].shift())
-    if len(df) > 0:
-        is_new_series.iloc[0] = True
+    # Series are runs of real messages: reactions neither start nor split one
+    # (reacting then texting is one series; a reaction landing mid-run doesn't
+    # break it).
+    mt = df["message_type"].astype("string")
+    is_reaction = mt.isin(constants.REACTION_TYPES) | mt.str.startswith(
+        "removed", na=False
+    )
+    senders = df.loc[~is_reaction, "sender"]
+    is_new = senders.ne(senders.shift())
+    if len(is_new) > 0:
+        is_new.iloc[0] = True
+    is_new_series = pd.Series(False, index=df.index)
+    is_new_series.loc[is_new.index] = is_new
     df["is new message series?"] = is_new_series
     return df
 
