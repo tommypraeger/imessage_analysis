@@ -137,6 +137,7 @@ slides:
   - type: image
     title: A message from our Member of the Year
     path: assets/member_of_the_year.jpg   # missing file → dashed placeholder to fill in Keynote
+    # placeholder: Drop the video here   # text inside the dashed box
 
   - type: line_chart
     title: Member of the Year over the years

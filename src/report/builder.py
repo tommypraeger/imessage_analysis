@@ -364,9 +364,10 @@ class ReportBuilder:
         if path and os.path.exists(self._path(path)):
             self.deck.image(slide, self._path(path), box)
         else:
-            self.deck.placeholder(
-                slide, box, f"Drop image here{f' ({path})' if path else ''}"
+            label = entry.get("placeholder") or (
+                f"Drop image here{f' ({path})' if path else ''}"
             )
+            self.deck.placeholder(slide, box, label)
         self._caption(slide, entry, {})
         self._notes(slide, entry, window)
 
