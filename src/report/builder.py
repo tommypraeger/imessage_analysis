@@ -1675,7 +1675,6 @@ class ReportBuilder:
         values = {}
         if len(convs):
             values = {"gold": self.names(convs.iloc[0]["starter"])}
-        slide = self._base(entry, values, title_default="Conversations of the Year")
         summaries = {str(k): v for k, v in (entry.get("summaries") or {}).items()}
         rows, links = [], {}
         when_fmt = (
@@ -1732,28 +1731,8 @@ class ReportBuilder:
                     "Score": float(c["score"]),
                 }
             )
-        frame = pd.DataFrame(rows).set_index("When") if rows else pd.DataFrame()
-        box = self.deck.content_box(Inches(1.7))
-        if entry.get("caption"):
-            box = (box[0], box[1], box[2], box[3] - Inches(0.8))
-        if len(frame):
-            self.deck.table(
-                slide,
-                frame,
-                box,
-                highlight="Score",
-                index_label="When",
-                widths=[0.15, 0.11, 0.38, 0.1, 0.08, 0.1, 0.08],
-                font_size=entry.get("font_size", 14),
-                links=links,
-            )
-        self._caption(slide, entry, values)
         transcript_dir = self._write_transcripts(convs)
-        jog = [
-            f"Full transcripts: {transcript_dir}\n"
-            "Add a line per conversation under `summaries:` in the spec, keyed by "
-            "date + start time, e.g. 2026-03-14 18:30: game 7 meltdown\n"
-        ]
+        jog = []
         for i, (_, c) in enumerate(convs.iterrows()):
             length = c["end"] - c["start"]
             hours, mins = divmod(int(length.total_seconds() // 60), 60)
@@ -1764,7 +1743,7 @@ class ReportBuilder:
                 for _, r in msgs.iterrows()
             )
             jog.append(
-                f"{c['start'].strftime('%Y-%m-%d %H:%M')} "
+                f"#{i + 1}  {c['start'].strftime('%Y-%m-%d %H:%M')} "
                 f"({c['start'].strftime('%-I:%M%p').lower()}) – lasted {hours}h {mins}m, "
                 f"{c['effective_participants']:.1f} effective people:\n"
                 + (
@@ -1774,13 +1753,66 @@ class ReportBuilder:
                 )
                 + lines
             )
-        self._notes(
-            slide,
-            entry,
-            window,
-            self._score_note(scoring) + "\n\nWhat happened:\n" + "\n".join(jog),
-            values,
-        )
+
+        # 5 per slide leaves room to write a sentence or two per conversation
+        per_slide = int(entry.get("per_slide", len(rows) or 1))
+        pages = [
+            list(range(k, min(k + per_slide, len(rows))))
+            for k in range(0, len(rows), per_slide)
+        ] or [[]]
+        sub = entry.get("subtitle")
+        for page_no, idx in enumerate(pages):
+            label = f"#{idx[0] + 1}–{idx[-1] + 1}" if len(pages) > 1 and idx else ""
+            page_entry = {
+                **entry,
+                "subtitle": (f"{sub} · {label}" if sub else label) if label else sub,
+            }
+            slide = self._base(
+                page_entry, values, title_default="Conversations of the Year"
+            )
+            box = self.deck.content_box(
+                Inches(1.9 if page_entry.get("subtitle") else 1.7)
+            )
+            if entry.get("caption") and page_no == 0:
+                box = (box[0], box[1], box[2], box[3] - Inches(0.8))
+            if idx:
+                frame = pd.DataFrame([rows[k] for k in idx]).set_index("When")
+                page_links = {
+                    (r - idx[0], col): url
+                    for (r, col), url in links.items()
+                    if r in idx
+                }
+                self.deck.table(
+                    slide,
+                    frame,
+                    box,
+                    highlight="Score",
+                    index_label="When",
+                    widths=entry.get(
+                        "widths", [0.14, 0.1, 0.42, 0.09, 0.07, 0.095, 0.085]
+                    ),
+                    font_size=entry.get("font_size", 14),
+                    links=page_links,
+                    # few rows per slide: let them grow for multi-line summaries
+                    max_row_height=Inches(1.0),
+                )
+            if page_no == 0:
+                self._caption(slide, entry, values)
+            head = (
+                f"Full transcripts: {transcript_dir}\n"
+                "Add a line per conversation under `summaries:` in the spec, keyed by "
+                "date + start time, e.g. 2026-03-14 18:30: game 7 meltdown\n"
+            )
+            self._notes(
+                slide,
+                page_entry,
+                window,
+                self._score_note(scoring)
+                + "\n\nWhat happened:\n"
+                + head
+                + "\n".join(jog[k] for k in idx),
+                values,
+            )
 
     def _write_transcripts(self, convs) -> str:
         """Plain-text transcript per conversation, for writing summaries."""

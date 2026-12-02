@@ -216,6 +216,7 @@ class Deck:
         formats: Optional[Dict[str, str]] = None,
         links: Optional[Dict[tuple, str]] = None,
         bold_last_row: bool = False,
+        max_row_height=None,
     ):
         """links: {(row number from 0, column name): url} makes that cell a link."""
         data = df.reset_index() if index_label else df
@@ -223,7 +224,7 @@ class Deck:
             data = data.rename(columns={data.columns[0]: index_label})
         rows, cols = len(data) + 1, len(data.columns)
         left, top, width, height = box
-        row_h = min(Inches(0.5), int(height / rows))
+        row_h = min(max_row_height or Inches(0.5), int(height / rows))
         height = row_h * rows
         gshape = slide.shapes.add_table(rows, cols, left, top, width, height)
         gshape.name = "Data table"

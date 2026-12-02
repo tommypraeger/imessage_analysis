@@ -528,3 +528,31 @@ def test_questions_slide_grid_totals_add_up(chat_data, tmp_path):
     assert rows == sorted(rows, reverse=True)
     assert int(total) == q["answered_by"].notna().sum()
     assert int(asked) == len(q)
+
+
+def test_top_conversations_split_across_slides(chat_data, tmp_path):
+    spec = {
+        "window": {"from": "2026-01-01", "to": "2026-03-31"},
+        "slides": [
+            {
+                "type": "top_conversations",
+                "title": "Top",
+                "subtitle": "Q1",
+                "n": 7,
+                "per_slide": 5,
+            }
+        ],
+    }
+    out = tmp_path / "convs.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    slides = list(Presentation(str(out)).slides)
+    assert len(slides) == 2
+    texts = [
+        " ".join(sh.text_frame.text for sh in s.shapes if sh.has_text_frame)
+        for s in slides
+    ]
+    assert "Q1 · #1–5" in texts[0] and "Q1 · #6–7" in texts[1]
+    rows = [
+        len(next(sh.table for sh in s.shapes if sh.has_table).rows) - 1 for s in slides
+    ]
+    assert rows == [5, 2]

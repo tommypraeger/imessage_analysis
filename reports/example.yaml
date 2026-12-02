@@ -216,6 +216,8 @@ slides:
   - type: top_conversations
     title: Top Conversations 💬
     n: 6
+    # per_slide: 5         # split into several slides (#1–5, #6–10, …)
+    # opener_length: 90    # how much of the first message to show
     caption: "{gold} started the best one."
     summaries:             # replaces the opener; keyed by start date (+ time)
       # 2026-03-14 18:30: game 7 meltdown
