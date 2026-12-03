@@ -217,8 +217,16 @@ class Deck:
         links: Optional[Dict[tuple, str]] = None,
         bold_last_row: bool = False,
         max_row_height=None,
+        right_align: Optional[List[str]] = None,
+        emphasis: Optional[set] = None,
+        bold_rows: Optional[set] = None,
     ):
-        """links: {(row number from 0, column name): url} makes that cell a link."""
+        """links: {(row number from 0, column name): url} makes that cell a link.
+
+        right_align: columns to right-align even when they hold text.
+        emphasis: {(row number from 0, column name)} cells drawn bold in the accent.
+        bold_rows: row numbers (from 0) drawn bold.
+        """
         data = df.reset_index() if index_label else df
         if index_label and data.columns[0] != index_label:
             data = data.rename(columns={data.columns[0]: index_label})
@@ -263,9 +271,13 @@ class Deck:
 
         aligns = [
             (
-                PP_ALIGN.LEFT
-                if c == 0 or not pd.api.types.is_numeric_dtype(data[col])
-                else PP_ALIGN.RIGHT
+                PP_ALIGN.RIGHT
+                if c > 0
+                and (
+                    pd.api.types.is_numeric_dtype(data[col])
+                    or col in (right_align or ())
+                )
+                else PP_ALIGN.LEFT
             )
             for c, col in enumerate(data.columns)
         ]
@@ -288,12 +300,17 @@ class Deck:
                 )
         for r, (_, row) in enumerate(data.iterrows(), start=1):
             for c, col in enumerate(data.columns):
+                accent = (r - 1, col) in (emphasis or ())
                 style(
                     tbl.cell(r, c),
                     formatters[col](row[col]),
-                    bold=(col == highlight) or (bold_last_row and r == len(data)),
+                    bold=(col == highlight)
+                    or (bold_last_row and r == len(data))
+                    or (r - 1) in (bold_rows or ())
+                    or accent,
                     align=aligns[c],
                     url=(links or {}).get((r - 1, col)),
+                    color=self.theme.accent if accent else None,
                 )
         return gshape
 

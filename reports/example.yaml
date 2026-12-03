@@ -254,10 +254,13 @@ slides:
     title: Night Owls & Early Birds
     rank_by: Late night  # or Mornings, Work hours, Weekends
 
+  # Like the back of a baseball card: each stat year by year (bold where they
+  # led the chat that year) with a Career row, plus top messages from 2026.
   - type: person_cards     # alias: player_cards
-    title: "{name}'s 2026"
+    title: "{name}"
     caption: "[say something nice]"
     moments: 3             # top messages shown on each card
+    # min_season: 1000     # no "led the chat" marks in years quieter than this
     # stats: [messages, days_active, reactions_sent, reactions_received,
     #         reactions_per_message, participation_rate, conversations_started,
     #         conversation_value, median_conversation, peak_hour,

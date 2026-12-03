@@ -11,6 +11,7 @@ re-running the data. See reports/example.yaml for every slide type.
 from __future__ import annotations
 
 import datetime as dt
+import math
 import os
 import re
 from collections import Counter
@@ -1315,15 +1316,96 @@ class ReportBuilder:
             pass
         return stats
 
+    # short column headers and table formats for the year-by-year card table
+    # header, table format and relative width for the year-by-year card table
+    CARD_COLUMNS = {
+        "messages": ("Msgs", "{:,.0f}", 1.0),
+        "days_active": ("Days", "{:,.0f}", 0.8),
+        "reactions_sent": ("Reacts out", "{:,.0f}", 1.1),
+        "reactions_received": ("Reacts in", "{:,.0f}", 1.0),
+        "reactions_per_message": ("In/msg", "{:.2f}", 0.85),
+        "participation_rate": ("Part.", "{:.0f}%", 0.75),
+        "conversations_started": ("Started", "{:,.0f}", 0.95),
+        "conversation_value": ("Convo value", "{:,.0f}", 1.2),
+        "median_conversation": ("Median convo", "{:.1f}", 1.3),
+        "peak_hour": ("Peak", None, 0.8),
+        "busiest_day": ("Day", None, 0.7),
+        "late_night": ("Late night", "{:.0f}%", 1.1),
+        "cva": ("CVA+", "{:.1f}", 0.75),
+    }
+
+    # abbreviated headers explained under the table
+    CARD_KEY = {
+        "reactions_per_message": ("In/msg", "reactions in per message"),
+        "participation_rate": ("Part.", "participation rate"),
+        "conversations_started": ("Started", "conversations started"),
+    }
+
+    def _card_seasons(self, window, scoring):
+        """[(label, stats)] per calendar year through the window, plus 'Career'.
+
+        Every year is shown (so Career adds up); min_season only matters for
+        leader marks, in _card_table.
+        """
+        first = int(self.data.df["time"].min().year)
+        last = window.end if window.end is not None else self.data.df["time"].max()
+        seasons = []
+        for year in range(first, last.year + 1):
+            end = min(pd.Timestamp(f"{year}-12-31 23:59:59.999999"), last)
+            w = Window(pd.Timestamp(f"{year}-01-01"), end)
+            seasons.append((str(year), self._player_stats(w, scoring)))
+        career = Window(pd.Timestamp(f"{first}-01-01"), last)
+        seasons.append(("Career", self._player_stats(career, scoring)))
+        return seasons
+
+    def _card_table(self, member, keys, seasons, min_season=1000):
+        """Year-by-year frame for one member, plus the cells where they led.
+
+        Years with fewer than min_season group messages (e.g. the chat's first
+        few days) get no leader marks.
+        """
+        rows, leaders = [], set()
+        for label, stats in seasons:
+            msgs = stats["messages"][1]
+            if label != "Career" and not msgs.get(member, 0):
+                continue  # not in the chat that year
+            row = {"Year": label}
+            for key in keys:
+                name, fmt, _ = self.CARD_COLUMNS.get(key, (key, "{}", 1.0))
+                if key not in stats:
+                    row[name] = ""
+                    continue
+                series = stats[key][1]
+                value = series.get(member)
+                if value is None or (isinstance(value, float) and math.isnan(value)):
+                    row[name] = ""
+                    continue
+                row[name] = fmt.format(value) if fmt else str(value)
+                if fmt and label != "Career" and msgs.sum() >= min_season:
+                    active = series[msgs.reindex(series.index).fillna(0) > 0]
+                    if len(active) > 1 and value >= active.max() and value > 0:
+                        leaders.add((len(rows), name))
+            rows.append(row)
+        return pd.DataFrame(rows), leaders
+
     def slide_person_cards(self, entry, window):
-        """One 'player card' per member: a stat grid with ranks, plus top moments."""
+        """One 'player card' per member, like the back of a baseball card: their
+        stats year by year (bold where they led the chat), a career row, and
+        their top messages from the report window."""
         scoring = self._scoring(entry)
         stats = self._player_stats(window, scoring)
         keys = [k for k in entry.get("stats", self.DEFAULT_STATS) if k in stats]
+        min_season = int(entry.get("min_season", 1000))
+        seasons = self._card_seasons(window, scoring)
         n_moments = int(entry.get("moments", 3))
         originals = self.data.originals_with_reactions(window)
         per_person = entry.get("people", {}) or {}
-        n_members = len(self.data.members)
+        same_year = (
+            window.start is not None
+            and window.end is not None
+            and window.start.year == window.end.year
+        )
+        year_label = str(window.end.year) if same_year else "this period"
 
         for member in self.data.members:
             display = self.names(member)
@@ -1335,103 +1417,115 @@ class ReportBuilder:
             slide = self._base(
                 {"title": title, "subtitle": override.get("subtitle")}, values
             )
-            left, right = self.deck.split(0.46)
+            box = self.deck.content_box()
+            left, top, width, height = box
 
-            # stat grid: two columns, value big, "#rank" beside it
-            cols, rows = 2, -(-len(keys) // 2)
-            cell_w, cell_h = left[2] // cols, left[3] // max(rows, 1)
-            for i, key in enumerate(keys):
-                label, series, fmt = stats[key]
-                value = series.get(member, 0)
-                if fmt is None:  # descriptive stat (e.g. peak hour): no rank
-                    value_text, rank_text = str(value), ""
-                else:
-                    rank = int(
-                        series.rank(method="min", ascending=False).get(member, 0)
-                    )
-                    value_text = fmt.format(value)
-                    rank_text = f"#{rank} of {n_members} {MEDALS.get(rank, '')}"
+            # ------------------------------------------------ stats by year
+            frame, leaders = self._card_table(member, keys, seasons, min_season)
+            n_rows = len(frame) + 1
+            row_h = Inches(0.3)
+            # Keynote draws 12pt rows a little taller than asked; plan for it
+            table_h = Inches(0.33) * n_rows
+            text_cols = [c for c in frame.columns if c != "Year"]
+            self.deck.table(
+                slide,
+                frame,
+                (left, top, width, table_h),
+                index_label=None,
+                font_size=12,
+                widths=[0.75]
+                + [self.CARD_COLUMNS.get(k, (k, "", 1.0))[2] for k in keys],
+                max_row_height=row_h,
+                right_align=text_cols,
+                emphasis=leaders,
+                bold_rows={len(frame) - 1},
+            )
+            legend = [
+                f"{name} = {meaning}"
+                for key, (name, meaning) in self.CARD_KEY.items()
+                if key in keys
+            ]
+            if leaders:
+                legend.append("Bold = led the chat that year")
+            if legend:
                 self.deck.text(
                     slide,
                     (
-                        left[0] + (i % cols) * cell_w,
-                        left[1] + (i // cols) * cell_h,
-                        cell_w - Inches(0.15),
-                        cell_h,
+                        left + Inches(2.6),
+                        top + table_h + Inches(0.1),
+                        width - Inches(2.6),
+                        Inches(0.3),
                     ),
                     [
-                        {"text": label, "size": 14, "color": self.theme.muted},
                         {
-                            "text": value_text,
-                            "size": 26,
-                            "bold": True,
-                            "space_before": 2,
-                        },
-                        {
-                            "text": rank_text.rstrip(),
-                            "size": 13,
-                            "color": self.theme.accent,
-                        },
+                            "text": " · ".join(legend),
+                            "size": 11,
+                            "color": self.theme.muted,
+                        }
                     ],
-                    name=f"Stat: {label}",
+                    align=PP_ALIGN.RIGHT,
+                    name="Leader legend",
                 )
 
-            # top moments on the right, blurb underneath
+            # --------------------------------------- top moments, side by side
             blurb = fill_template(override.get("caption", entry.get("caption")), values)
-            blurb_h = (
-                min(
-                    self._text_height([{"text": blurb, "size": 20}], right[2]),
-                    Inches(1.6),
-                )
-                + Inches(0.15)
-                if blurb
-                else 0
+            blurb_h = Inches(0.5) if blurb else 0
+            label_top = top + table_h + Inches(0.1)
+            label_h = Inches(0.35)
+            self.deck.text(
+                slide,
+                (left, label_top, width // 2, label_h),
+                [
+                    {
+                        "text": f"Top messages of {year_label}",
+                        "size": 14,
+                        "color": self.theme.muted,
+                    }
+                ],
+                name="Top moments label",
             )
             mine = originals[originals["sender"] == member]
             best = mine[mine["reaction_count"] > 0].sort_values(
                 ["reaction_count", "time"], ascending=[False, True]
             )
-            best = best.head(n_moments)
-            label_h = Inches(0.45)
-            self.deck.text(
-                slide,
-                (right[0], right[1], right[2], label_h),
-                [{"text": "Top moments", "size": 14, "color": self.theme.muted}],
-                name="Top moments label",
-            )
-            area_h = right[3] - label_h - blurb_h
-            rows = [r for _, r in best.iterrows()]
-            thumb_col = any(self._photo(r) for r in rows)
-            parts, heights = self._fit_messages(
-                rows,
-                right[2],
-                area_h,
-                [18, 16, 15, 14, 13, 12, 11, 10, 9],
-                12,
-                thumb_col,
-                show_sender=False,
-            )
-            spare = max(area_h - sum(heights), 0)
-            gap = (
-                min(spare / max(len(rows) - 1, 1), Inches(0.5)) if len(rows) > 1 else 0
-            )
-            y = right[1] + label_h
-            for i, (part, h) in enumerate(zip(parts, heights)):
+            rows = [r for _, r in best.head(n_moments).iterrows()]
+            area_top = label_top + label_h
+            area_h = top + height - area_top - blurb_h
+            gap = Inches(0.3)
+            n_cols = max(len(rows), 1) if n_moments else 1
+            n_cols = max(n_cols, min(n_moments, 3))
+            col_w = int((width - gap * (n_cols - 1)) / n_cols)
+            moment_keys = []
+            for i, row in enumerate(rows):
+                thumb = bool(self._photo(row))
+                parts, heights = self._fit_messages(
+                    [row],
+                    col_w,
+                    area_h,
+                    [16, 15, 14, 13, 12, 11, 10, 9],
+                    11,
+                    thumb,
+                    show_sender=False,
+                )
                 self._draw_message(
                     slide,
-                    part,
-                    (right[0], int(y), right[2], int(h)),
-                    thumb_col=thumb_col,
+                    parts[0],
+                    (
+                        left + i * (col_w + gap),
+                        int(area_top),
+                        col_w,
+                        int(min(heights[0], area_h)),
+                    ),
+                    thumb_col=thumb,
                     name=f"Moment {i + 1}",
                 )
-                y += h + gap
-            moment_keys = [p["note"] for p in parts]
+                moment_keys.append(parts[0]["note"])
             if blurb:
                 self.deck.text(
                     slide,
-                    (right[0], right[1] + right[3] - blurb_h, right[2], blurb_h),
+                    (left, top + height - blurb_h, width, blurb_h),
                     [blurb],
-                    size=20,
+                    size=18,
                     anchor=MSO_ANCHOR.BOTTOM,
                     name="Blurb",
                 )
@@ -1439,7 +1533,9 @@ class ReportBuilder:
                 slide,
                 {**override, "title": fill_template(title, values)},
                 window,
-                CONTEXT_HELP + "\n".join(moment_keys) if moment_keys else "",
+                "Year-by-year stats; bold accent = most in the chat that year. "
+                "The last row is the whole span.\n"
+                + (CONTEXT_HELP + "\n".join(moment_keys) if moment_keys else ""),
             )
 
     # ---------------------------------------------------------------- habits
