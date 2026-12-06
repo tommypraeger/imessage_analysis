@@ -222,10 +222,14 @@ class ChatData:
             df = self.window_df(window)
             # reactions that land in the window should count even if the
             # original message is older, so enrich using the full history
-            enriched = helpers.add_reactions_for_each_message(self.df.copy())
-            enriched = enriched[enriched["guid"].isin(df["guid"])]
-            enriched = enriched[~enriched["message_type"].isin(["sticker"])]
-            self._cache[key] = enriched
+            # (once: it doesn't depend on the window)
+            if "originals_all" not in self._cache:
+                enriched = helpers.add_reactions_for_each_message(self.df.copy())
+                self._cache["originals_all"] = enriched[
+                    ~enriched["message_type"].isin(["sticker"])
+                ]
+            enriched = self._cache["originals_all"]
+            self._cache[key] = enriched[enriched["guid"].isin(df["guid"])]
         return self._cache[key].copy()
 
     def top_messages(
