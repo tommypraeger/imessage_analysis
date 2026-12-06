@@ -290,7 +290,7 @@ class ChatData:
         reply_hours: float = 24,
         size_power: float = 1.0,
         spread_power: float = 1.0,
-        heat_power: float = 0.5,
+        heat_power: float = 0.25,
         reaction_weights: Optional[Dict[str, float]] = None,
     ) -> pd.DataFrame:
         """One row per conversation that starts inside the window, best first.

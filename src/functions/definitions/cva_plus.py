@@ -10,6 +10,18 @@ from src.utils.conversation_score import score_conversations
 CVA_PLUS_CATEGORY = "CVA+ Rating"
 VOLUME_COMPONENT_CATEGORY = "Volume component"
 EFFICIENCY_COMPONENT_CATEGORY = "Efficiency component"
+# the raw inputs, before normalizing and weighting (efficiency ones before the
+# audience adjustment, which is its own column)
+RAW_INPUT_CATEGORIES = {
+    "message_series": "Message series",
+    "reactions_sent": "Reactions sent",
+    "conversations_participated": "Conversations joined",
+    "conversations_started": "Conversations started",
+    "conversation_value": "Conversation value",
+    "best_reactions_raw": "Best reactions per series",
+    "hit_rate_raw": "Series hit rate (%)",
+    "audience_factor": "Audience factor",
+}
 
 CVA_DEFAULT_VOLUME_WEIGHT = 50.0
 CVA_DEFAULT_EFFICIENCY_WEIGHT = 50.0
@@ -75,6 +87,7 @@ class CVAPlus(Function):
             CVA_PLUS_CATEGORY,
             VOLUME_COMPONENT_CATEGORY,
             EFFICIENCY_COMPONENT_CATEGORY,
+            *RAW_INPUT_CATEGORIES.values(),
         ]
 
     @staticmethod
@@ -95,12 +108,18 @@ class CVAPlus(Function):
 
     @staticmethod
     def _score_conversations(df, minutes_threshold) -> pd.DataFrame:
-        """Each member's share of each conversation's score: (sender, value, period)."""
+        """One row per (conversation, member involved): share, value, starter
+        flag and period. Uses the same split as the report's conversation
+        slides (a late inline reply counts toward the conversation it answers),
+        so joined / started / value all agree with them."""
         members = sorted(str(m) for m in df["sender"].dropna().unique())
         convs, shares = score_conversations(df, members, minutes=minutes_threshold)
         value = shares.reset_index()
         value.columns = ["conversation", "sender", "share"]
         value["value"] = value["share"] * value["conversation"].map(convs["score"])
+        value["started"] = value["sender"] == value["conversation"].map(
+            convs["starter"]
+        )
         if "time_period" in df.columns:
             # a conversation belongs to the period it started in
             period_at = df.drop_duplicates("time").set_index("time")["time_period"]
@@ -148,12 +167,6 @@ class CVAPlus(Function):
             originals = originals[originals["time_period"] == time_period]
         originals = originals[originals["sender"].notna()].copy()
 
-        (
-            participants_by_conv,
-            starter_by_conv,
-            member_conversations,
-        ) = helpers.summarize_conversations(df, time_period=time_period)
-
         if "message_type" in messages.columns:
             message_types = messages["message_type"].astype("string")
             reaction_rows = messages[message_types.isin(constants.REACTION_TYPES)]
@@ -167,29 +180,31 @@ class CVAPlus(Function):
         series = self._series_stats(originals)
         audience = self._audience_factors(originals, series)
         conv_value = getattr(self, "_conversation_value", None)
-        if conv_value is not None and len(conv_value):
-            if time_period is not None and "time_period" in conv_value:
-                conv_value = conv_value[conv_value["time_period"] == time_period]
-            value_by_member = conv_value.groupby("sender")["value"].sum().to_dict()
-        else:
-            value_by_member = {}
+        if conv_value is None:
+            conv_value = self._score_conversations(df, None)
+        if time_period is not None and "time_period" in conv_value:
+            conv_value = conv_value[conv_value["time_period"] == time_period]
+        by_member = conv_value.groupby("sender")
+        value_by_member = by_member["value"].sum().to_dict()
+        joined_by_member = by_member.size().to_dict()
+        started_by_member = by_member["started"].sum().to_dict()
         stats = {}
         for member in member_names:
-            member_participation = len(member_conversations.get(member, set()))
-            member_starters = sum(
-                1 for starter in starter_by_conv.values() if starter == member
-            )
             n_series, best_total, hits = series.get(member, (0, 0.0, 0))
             fair = audience.get(member, 1.0)
+            best_raw = helpers.safe_divide(best_total, n_series)
+            hit_raw = helpers.safe_divide(hits, n_series)
             stats[member] = {
                 "message_series": float(n_series),
                 "reactions_sent": float(reactions_sent_counts.get(member, 0)),
-                "conversations_participated": float(member_participation),
-                "conversations_started": float(member_starters),
+                "conversations_participated": float(joined_by_member.get(member, 0)),
+                "conversations_started": float(started_by_member.get(member, 0)),
                 "conversation_value": float(value_by_member.get(member, 0.0)),
-                "best_reactions_per_series": helpers.safe_divide(best_total, n_series)
-                * fair,
-                "series_hit_rate": helpers.safe_divide(hits, n_series) * fair,
+                "best_reactions_per_series": best_raw * fair,
+                "series_hit_rate": hit_raw * fair,
+                "best_reactions_raw": best_raw,
+                "hit_rate_raw": hit_raw * 100,
+                "audience_factor": fair,
             }
 
         self._member_stats_cache[cache_key] = stats
@@ -386,3 +401,10 @@ class CVAPlus(Function):
         output_dict[CVA_PLUS_CATEGORY].append(member_scores["rating"])
         output_dict[VOLUME_COMPONENT_CATEGORY].append(member_scores["volume"])
         output_dict[EFFICIENCY_COMPONENT_CATEGORY].append(member_scores["efficiency"])
+        stats = self._build_member_stats(df, time_period).get(target, {})
+        for key, category in RAW_INPUT_CATEGORIES.items():
+            value = stats.get(key, 0.0)
+            counts = VOLUME_METRIC_KEYS[:4]  # series, reactions, conversations
+            output_dict[category].append(
+                int(round(value)) if key in counts else round(value, 2)
+            )

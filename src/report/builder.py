@@ -460,11 +460,49 @@ class ReportBuilder:
         )
         places = podium(table[sort_by], bool(entry.get("ascending", False)))
         values = place_values(places)
+        # leaders: bold the best value in each column (true = every column, or
+        # a list of columns; lowest wins for columns in `lower_is_better`)
+        lower = {resolve_column(table, c) for c in entry.get("lower_is_better", [])}
+        lead = entry.get("leaders")
+        lead_cols = (
+            [resolve_column(table, c) for c in lead]
+            if isinstance(lead, list)
+            else (cols if lead else [])
+        )
+        leaders = set()
+        if lead_cols:
+            for col in lead_cols:
+                series = pd.to_numeric(table[col], errors="coerce")
+                if series.notna().sum() < 2:
+                    continue
+                best = series.min() if col in lower else series.max()
+                leaders |= {(i, col) for i, v in enumerate(series) if v == best}
+        # short headers: {column: label}
+        headers = {
+            resolve_column(table, k): str(v)
+            for k, v in (entry.get("headers") or {}).items()
+        }
+        formats = {
+            headers.get(resolve_column(table, k), resolve_column(table, k)): str(v)
+            for k, v in (entry.get("formats") or {}).items()
+        }
+        table = table.rename(columns=headers)
+        leaders = {(i, headers.get(c, c)) for i, c in leaders}
+        sort_label = headers.get(sort_by, sort_by)
         slide = self._base(entry, values)
-        box = self.deck.content_box(Inches(1.8))
+        box = self.deck.content_box(Inches(1.9 if entry.get("subtitle") else 1.8))
         if entry.get("caption"):
             box = (box[0], box[1], box[2], box[3] - Inches(0.9))
-        self.deck.table(slide, table, box, highlight=sort_by)
+        self.deck.table(
+            slide,
+            table,
+            box,
+            highlight=sort_label,
+            font_size=entry.get("font_size"),
+            widths=entry.get("widths"),
+            formats=formats or None,
+            emphasis=leaders - {(i, sort_label) for i in range(len(table))},
+        )
         self._caption(slide, entry, values)
         self._notes(slide, entry, window, values=values)
 
@@ -1723,7 +1761,7 @@ class ReportBuilder:
             "reply_hours": float(cfg.get("reply_hours", 24)),
             "size_power": float(cfg.get("size_power", 1.0)),
             "spread_power": float(cfg.get("spread_power", 1.0)),
-            "heat_power": float(cfg.get("heat_power", 0.5)),
+            "heat_power": float(cfg.get("heat_power", 0.25)),
             "reaction_weights": {
                 str(k): float(v) for k, v in (cfg.get("reaction_weights") or {}).items()
             },

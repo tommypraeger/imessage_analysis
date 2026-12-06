@@ -52,7 +52,7 @@ conversation_score:
   reply_hours: 24      # an inline reply this soon counts toward the original's
   size_power: 1
   spread_power: 1
-  heat_power: 0.5
+  heat_power: 0.25
   reaction_weights:    # reaction types that count less (others count 1)
     like: 0.5
     dislike: 0.5
@@ -222,6 +222,19 @@ slides:
     summaries:             # replaces the opener; keyed by start date (+ time)
       # 2026-03-14 18:30: game 7 meltdown
     # transcripts for writing these land in build/conversations/
+
+  # Any function's table, with short headers, number formats and the best
+  # value in each column in bold
+  - type: table
+    title: Inside CVA+
+    function: cva_plus
+    columns: [Message series, Reactions sent, Conversations joined,
+              Conversation value, Best reactions per series,
+              Series hit rate (%), Audience factor]
+    sort_by: Message series
+    leaders: true            # or a list of columns; lower_is_better: [...]
+    headers: {Message series: Series, Conversations joined: Joined}
+    formats: {Series hit rate (%): "{:.1f}%", Audience factor: "{:.2f}×"}
 
   - type: conversation_starters
     title: Best Conversation Starters 🎬

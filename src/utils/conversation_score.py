@@ -22,7 +22,7 @@ def score_conversations(
     reply_hours: float = 24,
     size_power: float = 1.0,
     spread_power: float = 1.0,
-    heat_power: float = 0.5,
+    heat_power: float = 0.25,
     reaction_weights: Optional[Dict[str, float]] = None,
 ) -> Tuple[pd.DataFrame, pd.Series]:
     """One row per conversation in df, with a score; plus each member's share.

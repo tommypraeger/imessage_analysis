@@ -573,3 +573,51 @@ def test_player_cards_show_stats_year_by_year(chat_data, tmp_path):
     assert [table.cell(0, c).text for c in range(3)] == ["Year", "Msgs", "Peak"]
     msgs = [int(table.cell(r, 1).text.replace(",", "")) for r in (1, 2, 3)]
     assert msgs[0] + msgs[1] == msgs[2]  # career = every season added up
+
+
+def test_table_slide_short_headers_and_column_leaders(chat_data, tmp_path):
+    spec = {
+        "window": {"from": "2026-01-01", "to": "2026-03-31"},
+        "slides": [
+            {
+                "type": "table",
+                "function": "messages_sent",
+                "columns": [
+                    "Total messages (excluding reactions)",
+                    "Percent of total messages",
+                ],
+                "headers": {"Total messages (excluding reactions)": "Msgs"},
+                "formats": {"Percent of total messages": "{:.0f}%"},
+                "leaders": True,
+            }
+        ],
+    }
+    out = tmp_path / "table.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    slide = Presentation(str(out)).slides[0]
+    table = next(sh.table for sh in slide.shapes if sh.has_table)
+    assert table.cell(0, 1).text == "Msgs ▼"
+    assert table.cell(1, 2).text.endswith("%") and "." not in table.cell(1, 2).text
+    # the top share is bold even though it's not the sort column
+    top = table.cell(1, 2).text_frame.paragraphs[0].runs[0].font
+    assert top.bold
+
+
+def test_cva_counts_conversations_like_the_conversation_slides():
+    rows = [
+        ("2026-05-01 20:00", "A", "g1", None, None, 0),
+        ("2026-05-01 20:01", "B", "g2", None, None, 0),
+        # 3 hours later: an inline reply to g1 (counts toward 20:00, starts nothing)
+        ("2026-05-01 23:00", "C", "g3", "g1", None, 0),
+        # two days later: a reply too old to count back starts its own
+        ("2026-05-03 20:00", "D", "g4", "g1", None, 0),
+    ]
+    data = _tiny_chat(rows)
+    window = Window.from_spec({})
+    cva = data.table("cva_plus", window)
+    convs = data.conversations(window)
+    started = convs["starter"].value_counts()
+    for member in "ABCD":
+        assert cva.loc[member, "Conversations started"] == started.get(member, 0)
+    assert cva.loc["C", "Conversations started"] == 0
+    assert cva.loc["C", "Conversations joined"] == 1
