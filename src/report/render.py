@@ -19,6 +19,11 @@ from pptx.util import Emu, Inches, Pt
 SLIDE_W = Inches(13.333)
 SLIDE_H = Inches(7.5)
 MARGIN = Inches(0.6)
+VIDEO_MIME = {
+    ".mov": "video/quicktime",
+    ".mp4": "video/mp4",
+    ".m4v": "video/x-m4v",
+}
 
 DEFAULT_CHART_COLORS = [
     "2F6FDE",
@@ -424,6 +429,28 @@ class Deck:
         w, h = int(iw * scale), int(ih * scale)
         return slide.shapes.add_picture(
             path, left + (width - w) // 2, top + (height - h) // 2, w, h
+        )
+
+    def video(self, slide, path: str, box: Box, poster: Optional[str] = None):
+        """Embed a movie, sized to its poster frame's aspect (16:9 without one)."""
+        from PIL import Image
+
+        left, top, width, height = box
+        iw, ih = 16, 9
+        if poster:
+            with Image.open(poster) as im:
+                iw, ih = im.size
+        scale = min(width / iw, height / ih)
+        w, h = int(iw * scale), int(ih * scale)
+        mime = VIDEO_MIME.get(os.path.splitext(path)[1].lower(), "video/unknown")
+        return slide.shapes.add_movie(
+            path,
+            left + (width - w) // 2,
+            top + (height - h) // 2,
+            w,
+            h,
+            poster_frame_image=poster,
+            mime_type=mime,
         )
 
     def placeholder(self, slide, box: Box, label: str):

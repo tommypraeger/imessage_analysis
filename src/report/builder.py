@@ -30,7 +30,7 @@ from src.report.data import (
     is_attachment,
     message_preview,
 )
-from src.report.render import MARGIN, Deck, Theme, dot_plot_image
+from src.report.render import MARGIN, VIDEO_MIME, Deck, Theme, dot_plot_image
 from src.utils import constants
 
 MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
@@ -155,6 +155,7 @@ class ReportBuilder:
             "section": self.slide_section,
             "text": self.slide_text,
             "image": self.slide_image,
+            "video": self.slide_image,
             "award": self.slide_award,
             "table": self.slide_table,
             "line_chart": self.slide_line_chart,
@@ -257,7 +258,14 @@ class ReportBuilder:
 
     def _notes(self, slide, entry, window: Window, extra: str = "", values=None):
         parts = [fill_template(entry.get("notes"), values or {}) or "", extra]
-        if entry.get("type") not in ("title", "agenda", "section", "text", "image"):
+        if entry.get("type") not in (
+            "title",
+            "agenda",
+            "section",
+            "text",
+            "image",
+            "video",
+        ):
             parts.append(f"Data window: {window.label()}")
         title = fill_template(entry.get("title", entry.get("type", "")), values or {})
         self.deck.notes(slide, "\n\n".join(p for p in parts if p), title)
@@ -362,15 +370,41 @@ class ReportBuilder:
         slide = self._base(entry)
         box = self.deck.content_box(Inches(1.7))
         path = entry.get("path")
+        is_video = path and os.path.splitext(path)[1].lower() in VIDEO_MIME
         if path and os.path.exists(self._path(path)):
-            self.deck.image(slide, self._path(path), box)
+            if is_video:
+                full = self._path(path)
+                self.deck.video(slide, full, box, self._poster_frame(full))
+            else:
+                self.deck.image(slide, self._path(path), box)
         else:
+            kind = "video" if is_video or entry.get("type") == "video" else "image"
             label = entry.get("placeholder") or (
-                f"Drop image here{f' ({path})' if path else ''}"
+                f"Drop {kind} here{f' ({path})' if path else ''}"
             )
             self.deck.placeholder(slide, box, label)
         self._caption(slide, entry, {})
         self._notes(slide, entry, window)
+
+    def _poster_frame(self, video: str) -> Optional[str]:
+        """A still from the video via macOS Quick Look, or None elsewhere."""
+        import shutil
+        import subprocess
+
+        if not shutil.which("qlmanage"):
+            return None
+        out = os.path.join(self.asset_dir, "posters")
+        os.makedirs(out, exist_ok=True)
+        try:
+            subprocess.run(
+                ["qlmanage", "-t", "-s", "1280", "-o", out, video],
+                capture_output=True,
+                timeout=60,
+            )
+        except subprocess.TimeoutExpired:
+            return None
+        poster = os.path.join(out, os.path.basename(video) + ".png")
+        return poster if os.path.exists(poster) else None
 
     # ------------------------------------------------------------------ awards
     def slide_award(self, entry, window):

@@ -621,3 +621,24 @@ def test_cva_counts_conversations_like_the_conversation_slides():
         assert cva.loc[member, "Conversations started"] == started.get(member, 0)
     assert cva.loc["C", "Conversations started"] == 0
     assert cva.loc["C", "Conversations joined"] == 1
+
+
+def test_video_slide_embeds_a_local_movie(chat_data, tmp_path, monkeypatch):
+    monkeypatch.setattr(ReportBuilder, "_poster_frame", lambda self, video: None)
+    (tmp_path / "speech.mp4").write_bytes(b"\x00" * 64)
+    spec = {
+        "slides": [
+            {"type": "video", "title": "Speech", "path": "speech.mp4"},
+            {"type": "image", "title": "Missing", "path": "nope.mov"},
+        ]
+    }
+    out = tmp_path / "video.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
+
+    shapes = [sh for slide in Presentation(str(out)).slides for sh in slide.shapes]
+    assert any(sh.shape_type == MSO_SHAPE_TYPE.MEDIA for sh in shapes)
+    assert any(
+        sh.has_text_frame and sh.text_frame.text == "Drop video here (nope.mov)"
+        for sh in shapes
+    )
