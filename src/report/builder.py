@@ -33,6 +33,9 @@ from src.report.data import (
 from src.report.render import MARGIN, VIDEO_MIME, Deck, Theme, dot_plot_image
 from src.utils import constants
 
+# a message that already opens with a quote mark isn't wrapped in another
+QUOTE_MARKS = ("“", '"')
+
 MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 PLACE_KEYS = {1: "gold", 2: "silver", 3: "bronze"}
 REACTION_EMOJI = {
@@ -517,9 +520,24 @@ class ReportBuilder:
             for k, v in (entry.get("headers") or {}).items()
         }
         formats = {
-            headers.get(resolve_column(table, k), resolve_column(table, k)): str(v)
+            resolve_column(table, k): str(v)
             for k, v in (entry.get("formats") or {}).items()
         }
+        # a format can name other columns, even ones not shown:
+        # "{:,.0f} · {Join rate (%):.0f}%" → "850 · 62%"
+        full = self.names.frame(
+            self._members_table(entry["function"], window, entry.get("args"))
+        ).loc[table.index]
+        text_cols = []
+        for col, fmt in list(formats.items()):
+            if re.search(r"\{[^}:!]+", fmt):
+                table[col] = [
+                    fmt.format(v, **row)
+                    for v, row in zip(table[col], full.to_dict("records"))
+                ]
+                text_cols.append(headers.get(col, col))
+                del formats[col]
+        formats = {headers.get(k, k): v for k, v in formats.items()}
         table = table.rename(columns=headers)
         leaders = {(i, headers.get(c, c)) for i, c in leaders}
         sort_label = headers.get(sort_by, sort_by)
@@ -527,7 +545,14 @@ class ReportBuilder:
         box = self.deck.content_box(Inches(1.9 if entry.get("subtitle") else 1.8))
         if entry.get("caption"):
             box = (box[0], box[1], box[2], box[3] - Inches(0.9))
-        self.deck.table(
+        # key: a small glossary under the table, one line per entry
+        key = entry.get("key") or []
+        if isinstance(key, str):
+            key = [key]
+        key_h = Inches(0.24) * len(key)
+        if key:
+            box = (box[0], box[1], box[2], box[3] - key_h - Inches(0.1))
+        shape = self.deck.table(
             slide,
             table,
             box,
@@ -535,8 +560,19 @@ class ReportBuilder:
             font_size=entry.get("font_size"),
             widths=entry.get("widths"),
             formats=formats or None,
+            right_align=text_cols,
             emphasis=leaders - {(i, sort_label) for i in range(len(table))},
         )
+        if key:
+            self.deck.text(
+                slide,
+                (box[0], shape.top + shape.height + Inches(0.1), box[2], key_h),
+                [
+                    {"text": str(line), "size": 11, "color": self.theme.muted}
+                    for line in key
+                ],
+                name="Key",
+            )
         self._caption(slide, entry, values)
         self._notes(slide, entry, window, values=values)
 
@@ -994,7 +1030,7 @@ class ReportBuilder:
                 who = link.get("title") or link.get("site") or quote[2:]
                 quote = f"🔗 {who}: “{link['summary']}”"
             link["url"] = url
-        elif not is_attachment(row):
+        elif not is_attachment(row) and not quote.startswith(QUOTE_MARKS):
             quote = f"“{quote}”"
         meta = f"{when}   ·   {reacts}"
         if show_sender:
@@ -1894,7 +1930,9 @@ class ReportBuilder:
                     "What happened": summary
                     or (
                         opener
-                        if opener.startswith(("📷", "🎥", "🎙", "📎", "🔗"))
+                        if opener.startswith(
+                            ("📷", "🎥", "🎙", "📎", "🔗", *QUOTE_MARKS)
+                        )
                         else f"“{opener}”"
                     ),
                     "Messages": int(c["messages"]),

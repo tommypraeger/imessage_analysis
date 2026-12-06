@@ -16,6 +16,7 @@ RAW_INPUT_CATEGORIES = {
     "message_series": "Message series",
     "reactions_sent": "Reactions sent",
     "conversations_participated": "Conversations joined",
+    "join_rate_raw": "Join rate (%)",
     "conversations_started": "Conversations started",
     "conversation_value": "Conversation value",
     "best_reactions_raw": "Best reactions per series",
@@ -188,6 +189,7 @@ class CVAPlus(Function):
         value_by_member = by_member["value"].sum().to_dict()
         joined_by_member = by_member.size().to_dict()
         started_by_member = by_member["started"].sum().to_dict()
+        total_conversations = conv_value["conversation"].nunique()
         stats = {}
         for member in member_names:
             n_series, best_total, hits = series.get(member, (0, 0.0, 0))
@@ -198,6 +200,10 @@ class CVAPlus(Function):
                 "message_series": float(n_series),
                 "reactions_sent": float(reactions_sent_counts.get(member, 0)),
                 "conversations_participated": float(joined_by_member.get(member, 0)),
+                "join_rate_raw": 100
+                * helpers.safe_divide(
+                    joined_by_member.get(member, 0), total_conversations
+                ),
                 "conversations_started": float(started_by_member.get(member, 0)),
                 "conversation_value": float(value_by_member.get(member, 0.0)),
                 "best_reactions_per_series": best_raw * fair,

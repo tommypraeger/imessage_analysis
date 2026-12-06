@@ -1,5 +1,6 @@
 import copy
 import os
+import re
 import shutil
 import subprocess
 
@@ -601,6 +602,34 @@ def test_table_slide_short_headers_and_column_leaders(chat_data, tmp_path):
     # the top share is bold even though it's not the sort column
     top = table.cell(1, 2).text_frame.paragraphs[0].runs[0].font
     assert top.bold
+
+
+def test_table_format_can_name_other_columns_and_key_goes_below(chat_data, tmp_path):
+    spec = {
+        "window": {"from": "2026-01-01", "to": "2026-03-31"},
+        "slides": [
+            {
+                "type": "table",
+                "function": "messages_sent",
+                "columns": ["Total messages (excluding reactions)"],
+                "headers": {"Total messages (excluding reactions)": "Msgs"},
+                "formats": {
+                    "Total messages (excluding reactions)": (
+                        "{:,.0f} · {Percent of total messages:.0f}%"
+                    )
+                },
+                "key": ["Msgs: messages, and % of all"],
+            }
+        ],
+    }
+    out = tmp_path / "table.pptx"
+    ReportBuilder(spec, base_dir=str(tmp_path), data=chat_data).build(str(out))
+    slide = Presentation(str(out)).slides[0]
+    grid = next(sh for sh in slide.shapes if sh.has_table)
+    assert re.fullmatch(r"[\d,]+ · \d+%", grid.table.cell(1, 1).text)
+    key = next(sh for sh in slide.shapes if sh.name == "Key")
+    assert key.text_frame.text == "Msgs: messages, and % of all"
+    assert key.top >= grid.top + grid.height
 
 
 def test_cva_counts_conversations_like_the_conversation_slides():

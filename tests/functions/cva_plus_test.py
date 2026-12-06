@@ -24,6 +24,7 @@ from tests.testutils import format_param, run_table_test
                 "Message series": [2, 2, 1],
                 "Reactions sent": [1, 1, 1],
                 "Conversations joined": [3, 3, 2],
+                "Join rate (%)": [100.0, 100.0, 66.67],
                 "Conversations started": [1, 1, 1],
                 "Conversation value": [3.56, 3.87, 2.55],
                 "Best reactions per series": [0.6, 0.25, 0.0],

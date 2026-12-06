@@ -235,7 +235,14 @@ slides:
     sort_by: Message series
     leaders: true            # or a list of columns; lower_is_better: [...]
     headers: {Message series: Series, Conversations joined: Joined}
-    formats: {Series hit rate (%): "{:.1f}%", Audience factor: "{:.2f}×"}
+    formats:
+      Series hit rate (%): "{:.1f}%"
+      Audience factor: "{:.2f}×"
+      # a format can pull in other columns, even unshown ones: "850 · 71%"
+      Conversations joined: "{:,.0f} · {Join rate (%):.0f}%"
+    # widths: [1.2, 1, 1, 1.3, 1, 1, 1, 1]   # relative column widths
+    key:                     # small glossary lines under the table
+      - "Series: texts in a row by one person · Joined: conversations, and % of all"
 
   - type: conversation_starters
     title: Best Conversation Starters 🎬
