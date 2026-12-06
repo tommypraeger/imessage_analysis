@@ -48,7 +48,7 @@ context:
 #   heat   = reactions per message vs. that year's norm
 # Only the powers relative to each other matter.
 conversation_score:
-  minutes: 60          # a gap longer than this starts a new conversation
+  minutes: 30          # a gap longer than this starts a new conversation
   reply_hours: 24      # an inline reply this soon counts toward the original's
   size_power: 1
   spread_power: 1

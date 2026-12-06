@@ -1757,7 +1757,11 @@ class ReportBuilder:
             **(entry.get("scoring") or {}),
         }
         return {
-            "minutes": int(cfg.get("minutes", 60)),
+            "minutes": int(
+                cfg.get(
+                    "minutes", constants.DEFAULT_CONVERSATION_STARTER_THRESHOLD_MINUTES
+                )
+            ),
             "reply_hours": float(cfg.get("reply_hours", 24)),
             "size_power": float(cfg.get("size_power", 1.0)),
             "spread_power": float(cfg.get("spread_power", 1.0)),
