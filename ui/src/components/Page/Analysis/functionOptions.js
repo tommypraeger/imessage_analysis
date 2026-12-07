@@ -10,6 +10,7 @@ export const FUNCTION_OPTIONS = [
   { value: "participation_correlation", label: "Participation Correlation", desc: "Pairwise participation correlation matrix (table only)", supportsScatter: false },
   { value: "conversation_starter", label: "Starters", desc: "How many times each person starts the conversation", supportsScatter: true },
   { value: "cva_plus", label: "CVA+ (Conversational Value Added)", desc: "Blended volume/efficiency score with adjustable weights", supportsScatter: true },
+  { value: "set_ups", label: "Set-ups", desc: "Credit for the message right before (or replied to by) a message that gets reactions", supportsScatter: true },
   { value: "phrase", label: "Word/Phrase", desc: "How many messages include a certain word/phrase", supportsScatter: true },
   { value: "message_series", label: "Message Series", desc: "How many series of consecutive messages each person sends", supportsScatter: true },
   { value: "solo_conversations", label: "Solo Conversations", desc: "How often a member starts a conversation that no one joins", supportsScatter: true },

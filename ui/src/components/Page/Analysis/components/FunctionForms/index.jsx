@@ -8,6 +8,7 @@ import PhraseForm from "./Phrase";
 import ReactionForm from "./Reaction";
 import ReactionsReceivedForm from "./ReactionsReceived";
 import CVAPlusForm from "./CVAPlus";
+import SetUpsForm from "./SetUps";
 import useAnalysisForm from "state/analysisStore";
 import { useShallow } from "zustand/react/shallow";
 
@@ -38,6 +39,9 @@ const FunctionForm = ({ func: overrideFunc, scope = "primary" }) => {
 
     case "cva_plus":
       return <CVAPlusForm scope={scope} />;
+
+    case "set_ups":
+      return <SetUpsForm />;
 
     case "reaction":
       return <ReactionForm />;

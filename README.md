@@ -165,6 +165,9 @@ A composite score blending volume and efficiency, with adjustable weights for vo
 
 Conversation scores (shared with the report's conversation slides) are size × spread × √heat: size is messages plus reactions, spread is how many people were effectively involved, and heat is reactions per message compared with that year's norm.
 
+#### Set-ups
+Credit for setting someone else up. When a message gets reactions, the message it's an inline reply to (or else the message right before it) gets the credit, as long as it's from someone else and came within the set-up window (default 10 minutes; inline replies can be up to a day apart). Reactions are weighted with 😂 highest: 😂 1, ‼️ and custom emoji 0.5, ❤️ and 👍 0.25, anything else 0. When the punchliner texted right before their own punchline, choose whether nobody gets credit (default) or the last other person to text does.
+
 #### Reactions Received Over Expected (RROE)
 A scatter preset (`rroe`, also a report slide) showing who gets more reactions than expected. Each person's reactions per message is first adjusted for their audience: nobody reacts to their own messages, so someone who reacts a lot faces a stingier crowd. A trend line of that against texting volume sets the expectation, and each person's gap to it is their RoE. Options: volume as messages or message series, how strongly to apply the audience adjustment (0 to 1), and a straight-line or log (flattening) trend. The method is documented in `src/utils/reactions_over_expected.py`.
 

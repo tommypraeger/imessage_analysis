@@ -61,6 +61,18 @@ def get_analysis_args(args):
         help="Threshold in minutes from last messages for a message to be considered a conversation starter",
     )
     parser.add_argument(
+        "--set-up-self",
+        type=str,
+        choices=["nobody", "last_other"],
+        help="Set-ups: who gets credit when the punchliner texted right before "
+        "(nobody, or the last other person)",
+    )
+    parser.add_argument(
+        "--set-up-minutes",
+        type=float,
+        help="Set-ups: how close (minutes) the set-up must be to the punchline",
+    )
+    parser.add_argument(
         "--exclude-reactions",
         action="store_true",
         help="Exclude reactions when computing applicable metrics",

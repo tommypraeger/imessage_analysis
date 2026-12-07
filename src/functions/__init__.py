@@ -18,6 +18,7 @@ from src.functions.definitions.phrase import Phrase
 from src.functions.definitions.reaction import Reaction
 from src.functions.definitions.reaction_flow import ReactionFlow
 from src.functions.definitions.reactions_received import ReactionsReceived
+from src.functions.definitions.set_ups import SetUps
 from src.functions.definitions.solo_conversations import SoloConversations
 from src.functions.definitions.tweet import Tweet
 from src.functions.definitions.word_count import WordCount

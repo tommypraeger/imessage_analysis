@@ -63,6 +63,10 @@ const buildArgs = () => {
   if (func === "mime_type") {
     args["mime-type"] = s.mimeType;
   }
+  if (func === "set_ups") {
+    if (s.setUpSelf) args["set-up-self"] = s.setUpSelf;
+    if (Number.isFinite(s.setUpMinutes)) args["set-up-minutes"] = s.setUpMinutes;
+  }
   if (func === "reaction_flow") {
     args["reaction-type"] = s.reactionType || "all";
   }
