@@ -9,6 +9,7 @@ from src.actions.contacts import (
     get_all_chat_names,
     get_all_phone_numbers,
 )
+from src.actions.export import export_conversation
 from src.actions.misc import get_user_data
 from src.utils import helpers, parse_args
 
@@ -46,6 +47,10 @@ def main(action, args):
         if action == "get_categories":
             args = parse_args.get_get_categories_args(args)
             response = get_categories.main(args)
+
+        if action == "export_conversation":
+            args = parse_args.get_export_conversation_args(args)
+            response = export_conversation.main(args)
 
         if action == "get_chat_years":
             args = parse_args.get_get_chat_years_args(args)

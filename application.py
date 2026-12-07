@@ -70,5 +70,12 @@ def get_image(filename):
     return send_from_directory(base_dir, filename)
 
 
+# Serve exported conversation pages from top-level 'exports' directory
+@application.route("/exports/<path:filename>")
+def get_export(filename):
+    base_dir = os.path.join(application.root_path, "exports")
+    return send_from_directory(base_dir, filename)
+
+
 if __name__ == "__main__":
     application.run(debug=True, port=8000)

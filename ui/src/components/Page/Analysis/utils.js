@@ -164,6 +164,26 @@ const buildArgs = () => {
   return args;
 };
 
+// Export one conversation (start..end, "YYYY-MM-DD HH:MM:SS") to a self-contained
+// HTML page and open it in a new tab.
+const exportConversation = ({ start, end, title }) => {
+  const s = useAnalysisForm.getState();
+  const args = { name: s.contactName, start, end };
+  if (title) args.title = title;
+  if (s.group) {
+    args.group = "";
+  } else if (s.csv) {
+    args.csv = "";
+    args["csv-file-path"] = s.csvFileName;
+  }
+  return postFetch("export_conversation", args).then((response) => {
+    if (response && response.exportPath) {
+      window.open(response.exportPath, "_blank", "noopener");
+    }
+    return response;
+  });
+};
+
 const runAnalysis = (setFetchesInProgress, setResponse) => {
   setResponse({});
   const s = useAnalysisForm.getState();
@@ -271,7 +291,7 @@ const getCategories = (func, outputType, graphIndividual, setCategories, setCate
     .catch((err) => console.log(err));
 };
 
-export { runAnalysis, getCategories };
+export { runAnalysis, getCategories, exportConversation };
 
 // --- HTML table parsing helpers ---
 

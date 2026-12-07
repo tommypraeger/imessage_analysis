@@ -2,7 +2,7 @@
 // Includes a supportsScatter flag to indicate compatibility with scatter plots
 
 export const FUNCTION_OPTIONS = [
-  { value: "top_conversations", label: "Top Conversations", desc: "The best conversations (size × spread × heat)", supportsScatter: false, tableOnly: true },
+  { value: "top_conversations", label: "Top Conversations", desc: "The best conversations (size × spread × heat), with HTML export", supportsScatter: false, tableOnly: true },
   { value: "top_messages", label: "Top Messages", desc: "The most-reacted messages", supportsScatter: false, tableOnly: true },
   { value: "messages_sent", label: "Messages Sent", desc: "How many messages each person sends", supportsScatter: true },
   { value: "reaction", label: "Reactions Sent", desc: "How many iMessage reactions each person sends", supportsScatter: true },

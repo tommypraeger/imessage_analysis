@@ -169,10 +169,18 @@ Conversation scores (shared with the report's conversation slides) are size × s
 Credit for setting someone else up. When a message gets reactions, the message it's an inline reply to (or else the message right before it) gets the credit, as long as it's from someone else and came within the set-up window (default 10 minutes; inline replies can be up to a day apart). Reactions are weighted with 😂 highest: 😂 1, ‼️ and custom emoji 0.5, ❤️ and 👍 0.25, anything else 0. When the punchliner texted right before their own punchline, choose whether nobody gets credit (default) or the last other person to text does.
 
 #### Top Conversations
-The best conversations in the date range, ranked by size × spread × heat^¼ (the same score the Wrapped decks use), with each one's opener and most-reacted message.
+The best conversations in the date range, ranked by size × spread × heat^¼ (the same score the Wrapped decks use), with each one's opener and most-reacted message. Each has an **Export HTML** button (see below).
 
 #### Top Messages
 The most-reacted messages, ranked by total reactions or by how many different kinds of reaction they got, with photo thumbnails.
+
+#### Exporting a conversation to HTML
+Export any stretch of a chat to a single HTML file with photos, videos and voice memos embedded, so it works on its own (offline, or sent to someone). Photos are converted to JPEG and downsized; videos and other files over 100 MB are skipped. From the UI, use the button on a Top Conversation. From the command line:
+```bash
+python -m src.export --name "Group Chat" --group --start "2026-06-13 21:22" --end "2026-06-14 00:05"
+python -m src.export --name "Group Chat" --group --start 2026-06-13   # a whole day
+```
+Files go to `exports/` (or pass `--output`).
 
 #### Reactions Received Over Expected (RROE)
 A scatter preset (`rroe`, also a report slide) showing who gets more reactions than expected. Each person's reactions per message is first adjusted for their audience: nobody reacts to their own messages, so someone who reacts a lot faces a stingier crowd. A trend line of that against texting volume sets the expectation, and each person's gap to it is their RoE. Options: volume as messages or message series, how strongly to apply the audience adjustment (0 to 1), and a straight-line or log (flattening) trend. The method is documented in `src/utils/reactions_over_expected.py`.

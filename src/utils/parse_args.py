@@ -358,3 +358,32 @@ def get_get_chat_years_args(args):
     parser.add_argument("--csv", action="store_true", help="messages are in a csv")
     parser.add_argument("--csv-file-path", type=str, help="path to messages csv")
     return parser.parse_args(args)
+
+
+def get_export_conversation_args(args):
+    parser = argparse.ArgumentParser(
+        description="export messages from a time range (e.g. one conversation) to "
+        "a self-contained HTML file with attachments embedded"
+    )
+    parser.add_argument("--name", type=str, help="name of person or group chat")
+    parser.add_argument("--group", action="store_true", help="chat is a group chat")
+    parser.add_argument("--csv", action="store_true", help="messages are in a csv")
+    parser.add_argument("--csv-file-path", type=str, help="path to messages csv")
+    parser.add_argument(
+        "--start",
+        type=str,
+        required=True,
+        help='first message time, e.g. "2026-06-13 20:15" (a bare date = whole day)',
+    )
+    parser.add_argument("--end", type=str, help="last message time (inclusive)")
+    parser.add_argument("--title", type=str, help="page title")
+    parser.add_argument(
+        "--output", type=str, help="where to write the file (default: exports/...)"
+    )
+    parser.add_argument(
+        "--max-file-mb",
+        type=float,
+        default=100,
+        help="skip embedding videos/files bigger than this (photos are downsized)",
+    )
+    return parser.parse_args(args)

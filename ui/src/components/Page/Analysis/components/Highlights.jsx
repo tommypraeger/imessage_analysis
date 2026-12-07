@@ -1,3 +1,6 @@
+import { useState } from "react";
+import { exportConversation } from "../utils";
+
 const formatWhen = (time, withYear = true) => {
   const d = new Date(time.replace(" ", "T"));
   if (Number.isNaN(d.getTime())) return time;
@@ -37,6 +40,38 @@ const MessageText = ({ message, clamp = false }) => {
   return <p className={`m-0 whitespace-pre-wrap break-words ${clamp ? "line-clamp-3" : ""}`}>{text}</p>;
 };
 
+const ExportButton = ({ conversation }) => {
+  const [state, setState] = useState("idle"); // idle | working | error
+  const onClick = () => {
+    setState("working");
+    exportConversation({
+      start: conversation.start,
+      end: conversation.end,
+      title: `#${conversation.rank} conversation · ${formatWhen(conversation.start)}`,
+    })
+      .then((response) => {
+        if (response && response.errorMessage) {
+          alert(response.errorMessage);
+          setState("error");
+        } else {
+          setState("idle");
+        }
+      })
+      .catch(() => setState("error"));
+  };
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={state === "working"}
+      className="shrink-0 text-xs px-3 py-1.5 rounded border border-slate-300 hover:border-slate-400 bg-white disabled:text-slate-400"
+      title="Open this conversation as an HTML page with photos and videos embedded"
+    >
+      {state === "working" ? "Exporting…" : "Export HTML"}
+    </button>
+  );
+};
+
 const ConversationCard = ({ c }) => (
   <li className="border border-slate-200 rounded p-4 bg-white">
     <div className="flex items-start justify-between gap-4">
@@ -49,6 +84,7 @@ const ConversationCard = ({ c }) => (
         </div>
         <div className="text-xs text-slate-500 mt-0.5">{c.participants.join(", ")}</div>
       </div>
+      <ExportButton conversation={c} />
     </div>
     {c.opener && (
       <div className="mt-3 text-sm">
