@@ -61,6 +61,15 @@ def get_analysis_args(args):
         help="Threshold in minutes from last messages for a message to be considered a conversation starter",
     )
     parser.add_argument(
+        "--top-n", type=int, help="Top Conversations / Messages: how many to show"
+    )
+    parser.add_argument(
+        "--rank-by",
+        type=str,
+        choices=["reactions", "variety"],
+        help="Top Messages: rank by total reactions or by kinds of reaction",
+    )
+    parser.add_argument(
         "--set-up-self",
         type=str,
         choices=["nobody", "last_other"],

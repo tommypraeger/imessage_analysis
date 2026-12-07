@@ -54,6 +54,8 @@ const initialState = {
   scatterYCvaEfficiencyWeight: 50,
   excludeReactions: false,
   setUpSelf: "nobody",
+  topN: 10,
+  rankBy: "reactions",
   setUpMinutes: 10,
   scatterExcludeReactions: false,
 };
@@ -74,6 +76,8 @@ const useAnalysisForm = create((set, get) => ({
   setResponse: (resp) => set({ response: resp }),
   setReactionType: (val) => set({ reactionType: val }),
   setSetUpSelf: (val) => set({ setUpSelf: val }),
+  setTopN: (val) => set({ topN: Number.isNaN(val) ? undefined : val }),
+  setRankBy: (val) => set({ rankBy: val }),
   setSetUpMinutes: (val) => set({ setUpMinutes: Number.isNaN(val) ? undefined : val }),
   setMinutesThreshold: (val) =>
     set({ minutesThreshold: Number.isNaN(val) ? undefined : val }),

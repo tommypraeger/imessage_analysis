@@ -9,6 +9,7 @@ import ReactionForm from "./Reaction";
 import ReactionsReceivedForm from "./ReactionsReceived";
 import CVAPlusForm from "./CVAPlus";
 import SetUpsForm from "./SetUps";
+import TopListForm from "./TopList";
 import useAnalysisForm from "state/analysisStore";
 import { useShallow } from "zustand/react/shallow";
 
@@ -39,6 +40,12 @@ const FunctionForm = ({ func: overrideFunc, scope = "primary" }) => {
 
     case "cva_plus":
       return <CVAPlusForm scope={scope} />;
+
+    case "top_conversations":
+      return <TopListForm kind="conversations" />;
+
+    case "top_messages":
+      return <TopListForm kind="messages" />;
 
     case "set_ups":
       return <SetUpsForm />;

@@ -3,6 +3,7 @@ import useAnalysisForm from "state/analysisStore";
 import { useShallow } from "zustand/react/shallow";
 import useAnalysisRunner from "../useAnalysisRunner";
 import SelectMenu from "components/common/SelectMenu";
+import { isTableOnly } from "../functionOptions";
 
 const SelectOutput = () => {
   const { outputType, setOutputType, func, graphIndividual } = useAnalysisForm(
@@ -15,9 +16,9 @@ const SelectOutput = () => {
   );
   const { fetchCategories } = useAnalysisRunner();
 
-  const graphDisabled = func === "reaction_flow";
+  const graphDisabled = isTableOnly(func);
 
-  // If reaction_flow is selected while on graph, switch back to table
+  // Table-only analyses (e.g. reaction_flow, top lists) switch graph back to table
   useEffect(() => {
     if (graphDisabled && outputType === "graph") {
       setOutputType("table");

@@ -1,5 +1,6 @@
 import LineGraph from "./LineGraph";
 import NativeTable from "./NativeTable";
+import Highlights from "./Highlights";
 import { parsePandasHtmlTable, extractNestedTables } from "../utils";
 import LoadingSpinner from "components/common/LoadingSpinner";
 
@@ -26,6 +27,8 @@ const Analysis = ({ response, category, func, fetchesInProgress, fetchSeconds })
           <img src={response.imagePath} alt={response.title || "Scatter plot"} />
         </div>
       );
+    } else if ("highlightData" in response) {
+      return <Highlights data={response.highlightData} />;
     } else if ("tableData" in response) {
       const { headers = [], rows = [], meta = {} } = response.tableData || {};
       const sortCol = func === "participation_correlation" || func === "reaction_flow" ? 0 : 1;

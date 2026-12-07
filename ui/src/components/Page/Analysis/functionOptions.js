@@ -2,6 +2,8 @@
 // Includes a supportsScatter flag to indicate compatibility with scatter plots
 
 export const FUNCTION_OPTIONS = [
+  { value: "top_conversations", label: "Top Conversations", desc: "The best conversations (size × spread × heat)", supportsScatter: false, tableOnly: true },
+  { value: "top_messages", label: "Top Messages", desc: "The most-reacted messages", supportsScatter: false, tableOnly: true },
   { value: "messages_sent", label: "Messages Sent", desc: "How many messages each person sends", supportsScatter: true },
   { value: "reaction", label: "Reactions Sent", desc: "How many iMessage reactions each person sends", supportsScatter: true },
   { value: "reactions_received", label: "Reactions Received", desc: "How many iMessage reactions each person receives", supportsScatter: true },
@@ -24,6 +26,9 @@ export const FUNCTION_OPTIONS = [
   { value: "all_caps", label: "All Caps", desc: "How many messages are in all caps", supportsScatter: true },
   { value: "mime_type", label: "File Type", desc: "How many messages are of a specific file type", supportsScatter: true },
 ];
+
+export const isTableOnly = (func) =>
+  func === "reaction_flow" || FUNCTION_OPTIONS.some((o) => o.value === func && o.tableOnly);
 
 export const getFunctionOptions = (opts = {}) => {
   const { forScatter = false } = opts;

@@ -66,6 +66,10 @@ def main(args):
     if args.graph:
         return {"graphData": result_dict}
 
+    # Ranked highlights (top conversations / messages) have their own shape
+    if "highlightData" in result_dict:
+        return {"highlightData": result_dict["highlightData"]}
+
     # If a function provides structured table data, forward it directly
     if "tableData" in result_dict:
         return {"tableData": result_dict["tableData"]}
