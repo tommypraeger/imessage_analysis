@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "backend",
+      "runtimeExecutable": "venv/bin/python",
+      "runtimeArgs": ["application.py"],
+      "port": 8000
+    },
+    {
+      "name": "ui",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["start", "--prefix", "ui"],
+      "port": 3000
+    }
+  ]
+}
