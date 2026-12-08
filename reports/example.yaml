@@ -27,7 +27,7 @@ window:
   from: 2026-01-01
   to: 2026-12-31
 
-names: first            # "first", "full", or {mode: first, overrides: {Jonathan Goldberg: Jonny}}
+names: first            # "first", "full", or {mode: first, overrides: {Jamie Jackson: Jay}}
 
 theme:
   font: Helvetica Neue
